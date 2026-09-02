@@ -1,13 +1,19 @@
 import argparse
 import sqlite3
-from pathlib import Path
-from typing import Iterable, Type, TypeVar
+from collections.abc import Iterable
 from enum import IntEnum
+from pathlib import Path
+from typing import TypeVar
 
 from .common import DB_DATA_DIR
 from .effects import Effects, PotionBases
 from .ingredients import Ingredients, Salts
-from .recipe_database import get_recipe_hash, load_recipe_comments, load_recipe_links, load_recipes
+from .recipe_database import (
+    get_recipe_hash,
+    load_recipe_comments,
+    load_recipe_links,
+    load_recipes,
+)
 from .recipes import CommentType, LinkType, Recipe
 from .requirements import (
     Accepted,
@@ -39,7 +45,7 @@ def _normalize_name(value: str) -> str:
     return "".join(ch for ch in value.lower() if ch.isalnum())
 
 
-def _build_enum_lookup(enum_cls: Type[EnumValue], name_attr: str | None = None) -> dict[str, EnumValue]:
+def _build_enum_lookup(enum_cls: type[EnumValue], name_attr: str | None = None) -> dict[str, EnumValue]:
     lookup: dict[str, EnumValue] = {}
     for member in enum_cls:
         lookup[_normalize_name(member.name)] = member
@@ -48,7 +54,7 @@ def _build_enum_lookup(enum_cls: Type[EnumValue], name_attr: str | None = None) 
     return lookup
 
 
-def _parse_enum_list(raw: str | None, enum_cls: Type[EnumValue], name_attr: str | None = None) -> list[EnumValue]:
+def _parse_enum_list(raw: str | None, enum_cls: type[EnumValue], name_attr: str | None = None) -> list[EnumValue]:
     if not raw:
         return []
     lookup = _build_enum_lookup(enum_cls, name_attr)
@@ -76,7 +82,7 @@ def _parse_tristate(raw: str | None) -> bool | None:
     raise ValueError(f"Unknown tristate value: {raw}")
 
 
-def _parse_ranges(raw: str | None, enum_cls: Type[EnumValue], name_attr: str | None = None) -> dict[EnumValue, tuple[float | None, float | None]]:
+def _parse_ranges(raw: str | None, enum_cls: type[EnumValue], name_attr: str | None = None) -> dict[EnumValue, tuple[float | None, float | None]]:
     if not raw:
         return {}
     lookup = _build_enum_lookup(enum_cls, name_attr)
@@ -279,10 +285,7 @@ def run_filters(
     if show > 0:
         for index, recipe in enumerate(filtered[:show]):
             recipe_hash = get_recipe_hash(recipe)
-            comments = [
-                (record.comment_type, record.author, record.text)
-                for record in comments_by_hash.get(recipe_hash, [])
-            ]
+            comments = [(record.comment_type, record.author, record.text) for record in comments_by_hash.get(recipe_hash, [])]
             links = links_by_hash.get(recipe_hash, [])
             _print_recipe(recipe, index, comments=comments)
             plotter_rows = [link for link in links if link.link_type == LinkType.Plotter and link.url]

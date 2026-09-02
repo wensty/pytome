@@ -1,17 +1,29 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-from math import ceil
-from pathlib import Path
-from typing import Any, Iterable
 import gzip
 import pickle
+from collections.abc import Iterable
+from dataclasses import dataclass
+from math import ceil
+from pathlib import Path
+from typing import Any
 
-from .common import BATCH_PRODUCTION_COST_RATE, BATCH_PRODUCTION_RATE, SALT_BATCH_SIZES, SALT_MASTERY_MULT
-from .ingredients import NUMBER_OF_INGREDIENTS, NUMBER_OF_SALTS, Salts
+from .common import (
+    BATCH_PRODUCTION_COST_RATE,
+    BATCH_PRODUCTION_RATE,
+    SALT_BATCH_SIZES,
+    SALT_MASTERY_MULT,
+)
+from .ingredients import NUMBER_OF_INGREDIENTS, NUMBER_OF_SALTS, Ingredients, Salts
 from .legendary import LegendaryComponent, get_legendary_salt_components
 from .recipe_database import load_recipes
 from .recipes import Potion, Recipe
+
+OBJECTIVE_MATERIALS = "materials"
+OBJECTIVE_PRICE = "price"
+VALID_OBJECTIVES = frozenset({OBJECTIVE_MATERIALS, OBJECTIVE_PRICE})
+CACHE_SCHEMA = 4
+LEGACY_CACHE_SCHEMA = 3
 
 
 @dataclass(frozen=True)
@@ -25,7 +37,7 @@ class OrderRecipeChoice:
 class SaltOrderVector:
     target_salt: Salts
     produced_units: int
-    ingredient_cost: int
+    ingredient_cost: float
     ingredient_consumption: tuple[int, ...]
     salt_consumption: tuple[int, ...]
     choices: tuple[OrderRecipeChoice, ...]
@@ -34,7 +46,7 @@ class SaltOrderVector:
 @dataclass(frozen=True)
 class SaltOptimizationResult:
     target_salt: Salts
-    ingredient_cost: int
+    ingredient_cost: float
     ingredient_cost_per_unit: float
     #: Ingredient-slot demand per ``target_units`` of ``target_salt`` (same MILP units as order vectors).
     ingredient_units_per_target_unit: tuple[float, ...] = ()
@@ -48,6 +60,8 @@ class SaltySkirtReport:
     equilibrium_salt_prices: dict[Salts, float]
     iteration_count: int = 0
     from_cache: bool = False
+    #: ``materials`` (unit weight per herb) or ``price`` (shop gold per herb).
+    objective: str = OBJECTIVE_MATERIALS
 
 
 def _potion_signature(potion: Potion) -> tuple[int, ...]:
@@ -58,8 +72,23 @@ def _recipe_signature(recipe: Recipe) -> tuple[int, ...]:
     return tuple(int(v) for v in recipe.effect_tier_list)
 
 
-def _sum_ingredients(recipe: Recipe) -> int:
-    return sum(int(v) for v in recipe.ingredient_num_list)
+def normalize_objective(objective: str | None) -> str:
+    value = str(objective or OBJECTIVE_MATERIALS).strip().lower()
+    if value not in VALID_OBJECTIVES:
+        raise ValueError(f"Unknown salty-skirt objective: {objective!r}")
+    return value
+
+
+def ingredient_objective_weights(objective: str) -> tuple[float, ...]:
+    """Non-negative linear weights on the ingredient table (one entry per herb slot)."""
+    mode = normalize_objective(objective)
+    if mode == OBJECTIVE_PRICE:
+        return tuple(float(Ingredients(idx).price) for idx in range(NUMBER_OF_INGREDIENTS))
+    return tuple(1.0 for _ in range(NUMBER_OF_INGREDIENTS))
+
+
+def weighted_ingredient_total(amounts: Iterable[float], weights: tuple[float, ...]) -> float:
+    return float(sum(float(amount) * float(weight) for amount, weight in zip(amounts, weights)))
 
 
 def _sum_salts(recipe: Recipe) -> int:
@@ -86,7 +115,7 @@ def _recipe_satisfies_requirement(recipe: Recipe, potion_signature: tuple[int, .
 
 
 def _ceil_batch_cost(total_cost: int) -> int:
-    return int(ceil(float(total_cost) * BATCH_PRODUCTION_RATE * BATCH_PRODUCTION_COST_RATE))
+    return ceil(float(total_cost) * BATCH_PRODUCTION_RATE * BATCH_PRODUCTION_COST_RATE)
 
 
 def _produced_units(salt: Salts) -> int:
@@ -143,6 +172,7 @@ def _build_candidate_pool(
 def _build_order_vector(
     salt: Salts,
     choices: list[OrderRecipeChoice],
+    weights: tuple[float, ...],
 ) -> SaltOrderVector:
     ingredient_consumption = [0] * NUMBER_OF_INGREDIENTS
     salt_consumption = [0] * NUMBER_OF_SALTS
@@ -157,7 +187,7 @@ def _build_order_vector(
     return SaltOrderVector(
         target_salt=salt,
         produced_units=_produced_units(salt),
-        ingredient_cost=sum(rounded_ingredients),
+        ingredient_cost=weighted_ingredient_total(rounded_ingredients, weights),
         ingredient_consumption=rounded_ingredients,
         salt_consumption=rounded_salts,
         choices=tuple(choices),
@@ -169,6 +199,7 @@ def _solve_single_salt_milp(
     candidate_pool: dict[tuple[Salts, int], tuple[tuple[int, ...], list[Recipe]]],
     requirement_pool: dict[Salts, list[LegendaryComponent]],
     salt_prices: dict[Salts, float],
+    weights: tuple[float, ...],
 ) -> SaltOrderVector:
     try:
         from pyscipopt import Model, quicksum
@@ -212,7 +243,7 @@ def _solve_single_salt_milp(
                 terms.append(float(recipe.salt_grain_list[salt_idx]) * x_vars[(potion_idx, recipe_idx)])
         model.addCons(z_var >= batch_scale * quicksum(terms))
 
-    objective = quicksum(y_vars[idx] for idx in range(NUMBER_OF_INGREDIENTS)) + quicksum(
+    objective = quicksum(float(weights[idx]) * y_vars[idx] for idx in range(NUMBER_OF_INGREDIENTS)) + quicksum(
         float(salt_prices[Salts(idx)]) * z_vars[idx] for idx in range(NUMBER_OF_SALTS)
     )
     model.setObjective(objective, "minimize")
@@ -228,7 +259,7 @@ def _solve_single_salt_milp(
             key=lambda recipe_idx: float(model.getVal(x_vars[(potion_idx, recipe_idx)])),
         )
         choices.append(OrderRecipeChoice(component_group=requirement.group, potion_signature=sig, recipe=candidates[selected_recipe_idx]))
-    return _build_order_vector(salt, choices)
+    return _build_order_vector(salt, choices, weights)
 
 
 def _solve_salt_price_lp(order_vectors: dict[Salts, SaltOrderVector]) -> dict[Salts, float]:
@@ -275,16 +306,36 @@ def _requirements_signature(
     )
 
 
-def _cache_path(db_path: Path) -> Path:
+def cache_path(db_path: Path, objective: str = OBJECTIVE_MATERIALS) -> Path:
+    mode = normalize_objective(objective)
+    if mode == OBJECTIVE_PRICE:
+        return db_path.parent / "salty_skirt_cache_price.pkl.gz"
     return db_path.parent / "salty_skirt_cache.pkl.gz"
+
+
+def _cache_path(db_path: Path, objective: str = OBJECTIVE_MATERIALS) -> Path:
+    return cache_path(db_path, objective)
+
+
+def _report_with_objective(report: SaltySkirtReport, objective: str, *, from_cache: bool) -> SaltySkirtReport:
+    return SaltySkirtReport(
+        order_vectors=report.order_vectors,
+        per_salt_optima=report.per_salt_optima,
+        equilibrium_salt_prices=report.equilibrium_salt_prices,
+        iteration_count=int(getattr(report, "iteration_count", 0)),
+        from_cache=from_cache,
+        objective=objective,
+    )
 
 
 def _load_cached_report(
     db_path: Path,
     requirement_sig: tuple[tuple[int, tuple[tuple[str, tuple[int, ...]], ...]], ...],
     max_iterations: int | None,
+    objective: str,
 ) -> SaltySkirtReport | None:
-    path = _cache_path(db_path)
+    mode = normalize_objective(objective)
+    path = _cache_path(db_path, mode)
     if not path.exists():
         return None
     try:
@@ -292,7 +343,13 @@ def _load_cached_report(
             payload = pickle.load(f)
         if not isinstance(payload, dict):
             return None
-        if payload.get("schema") != 3:
+        schema = payload.get("schema")
+        if schema == CACHE_SCHEMA:
+            if payload.get("objective") != mode:
+                return None
+        elif schema == LEGACY_CACHE_SCHEMA and mode == OBJECTIVE_MATERIALS:
+            pass
+        else:
             return None
         if payload.get("db_mtime_ns") != db_path.stat().st_mtime_ns:
             return None
@@ -305,7 +362,7 @@ def _load_cached_report(
         report = payload.get("report")
         if not isinstance(report, SaltySkirtReport):
             return None
-        return replace(report, from_cache=True)
+        return _report_with_objective(report, mode, from_cache=True)
     except Exception:
         return None
 
@@ -315,15 +372,18 @@ def _save_cached_report(
     requirement_sig: tuple[tuple[int, tuple[tuple[str, tuple[int, ...]], ...]], ...],
     max_iterations: int | None,
     report: SaltySkirtReport,
+    objective: str,
 ) -> None:
-    path = _cache_path(db_path)
+    mode = normalize_objective(objective)
+    path = _cache_path(db_path, mode)
     payload = {
-        "schema": 3,
+        "schema": CACHE_SCHEMA,
+        "objective": mode,
         "db_mtime_ns": db_path.stat().st_mtime_ns,
         "db_size": db_path.stat().st_size,
         "requirement_sig": requirement_sig,
         "max_iterations": max_iterations,
-        "report": replace(report, from_cache=False),
+        "report": _report_with_objective(report, mode, from_cache=False),
     }
     with gzip.open(path, "wb") as f:
         pickle.dump(payload, f)
@@ -333,6 +393,7 @@ def _iterative_joint_vectors(
     candidate_pool: dict[tuple[Salts, int], tuple[tuple[int, ...], list[Recipe]]],
     requirement_pool: dict[Salts, list[LegendaryComponent]],
     initial_prices: dict[Salts, float],
+    weights: tuple[float, ...],
     max_iter: int | None = None,
     tol: float = 1e-4,
 ) -> tuple[dict[Salts, SaltOrderVector], dict[Salts, float], int]:
@@ -346,6 +407,7 @@ def _iterative_joint_vectors(
                 candidate_pool=candidate_pool,
                 requirement_pool=requirement_pool,
                 salt_prices=prices,
+                weights=weights,
             )
             for salt in Salts
         }
@@ -360,10 +422,11 @@ def _iterative_joint_vectors(
     return vectors, prices, iterations
 
 
-def build_salt_order_vectors(db_path: Path) -> dict[Salts, SaltOrderVector]:
+def build_salt_order_vectors(db_path: Path, objective: str = OBJECTIVE_MATERIALS) -> dict[Salts, SaltOrderVector]:
     recipes = [recipe for recipe in load_recipes(db_path=db_path) if not bool(recipe.hidden)]
     requirement_pool = _build_requirement_pool()
     candidate_pool = _build_candidate_pool(recipes, requirement_pool)
+    weights = ingredient_objective_weights(objective)
 
     vectors: dict[Salts, SaltOrderVector] = {}
     for salt, requirements in requirement_pool.items():
@@ -373,13 +436,13 @@ def build_salt_order_vectors(db_path: Path) -> dict[Salts, SaltOrderVector]:
             best = min(
                 candidates,
                 key=lambda recipe: (
-                    _sum_ingredients(recipe),
+                    weighted_ingredient_total(recipe.ingredient_num_list, weights),
                     _sum_salts(recipe),
                     sum(int(v) for v in recipe.effect_tier_list),
                 ),
             )
             choices.append(OrderRecipeChoice(component_group=requirement.group, potion_signature=sig, recipe=best))
-        vectors[salt] = _build_order_vector(salt, choices)
+        vectors[salt] = _build_order_vector(salt, choices, weights)
     return vectors
 
 
@@ -436,7 +499,7 @@ def solve_for_target_salt(
 
     return SaltOptimizationResult(
         target_salt=target_salt,
-        ingredient_cost=int(round(ingredient_cost)),
+        ingredient_cost=float(ingredient_cost),
         ingredient_cost_per_unit=float(ingredient_cost) / tu,
         ingredient_units_per_target_unit=ing_per_unit,
     )
@@ -446,21 +509,30 @@ def build_salty_skirt_report(
     db_path: Path,
     max_iterations: int | None = None,
     force_refresh: bool = False,
+    objective: str = OBJECTIVE_MATERIALS,
 ) -> SaltySkirtReport:
+    mode = normalize_objective(objective)
+    weights = ingredient_objective_weights(mode)
     recipes = [recipe for recipe in load_recipes(db_path=db_path) if not bool(recipe.hidden)]
     requirement_pool = _build_requirement_pool()
     requirement_sig = _requirements_signature(requirement_pool)
     if not force_refresh:
-        cached = _load_cached_report(db_path=db_path, requirement_sig=requirement_sig, max_iterations=max_iterations)
+        cached = _load_cached_report(
+            db_path=db_path,
+            requirement_sig=requirement_sig,
+            max_iterations=max_iterations,
+            objective=mode,
+        )
         if cached is not None:
             return cached
     candidate_pool = _build_candidate_pool(recipes, requirement_pool)
-    initial_vectors = build_salt_order_vectors(db_path=db_path)
+    initial_vectors = build_salt_order_vectors(db_path=db_path, objective=mode)
     initial_prices = _initial_salt_prices(initial_vectors)
     vectors, eq_prices, iteration_count = _iterative_joint_vectors(
         candidate_pool,
         requirement_pool,
         initial_prices=initial_prices,
+        weights=weights,
         max_iter=max_iterations,
     )
     per_salt_optima = {salt: solve_for_target_salt(vectors, salt) for salt in Salts}
@@ -470,8 +542,15 @@ def build_salty_skirt_report(
         equilibrium_salt_prices=dict(eq_prices),
         iteration_count=iteration_count,
         from_cache=False,
+        objective=mode,
     )
-    _save_cached_report(db_path=db_path, requirement_sig=requirement_sig, max_iterations=max_iterations, report=report)
+    _save_cached_report(
+        db_path=db_path,
+        requirement_sig=requirement_sig,
+        max_iterations=max_iterations,
+        report=report,
+        objective=mode,
+    )
     return report
 
 

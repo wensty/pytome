@@ -1,8 +1,7 @@
 from enum import IntEnum
-from typing import Optional
 
-from .recipes import Recipe
 from .effects import Effects
+from .recipes import Recipe
 from .requirements import Requirements
 
 
@@ -105,7 +104,7 @@ class ProfitStat:
 
 
 def calculate_profit(
-    recipe: Recipe, profit_stat: ProfitStat, *, required_effects: Optional[list[Effects]] = None, requests: Optional[list[Requirements]] = None
+    recipe: Recipe, profit_stat: ProfitStat, *, required_effects: list[Effects] | None = None, requests: list[Requirements] | None = None
 ) -> float:
     _base_price = recipe.base_price(required_effects)
     _profit_type = "merchant" if required_effects is None else "customer"

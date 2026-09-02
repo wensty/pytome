@@ -3,12 +3,13 @@ from __future__ import annotations
 import hashlib
 import pathlib
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Iterable
+from typing import Any
 
 from .common import DB_DATA_DIR
-from .effects import Effects, NUMBER_OF_EFFECTS, PotionBases
-from .ingredients import Ingredients, NUMBER_OF_INGREDIENTS, NUMBER_OF_SALTS
+from .effects import NUMBER_OF_EFFECTS, Effects, PotionBases
+from .ingredients import NUMBER_OF_INGREDIENTS, NUMBER_OF_SALTS, Ingredients
 from .recipes import (
     Comment,
     CommentType,
@@ -125,7 +126,7 @@ def _normalize_dull_lowlander_status_records(records: Iterable[DullLowlanderStat
     return deduped
 
 
-def _format_hash_number(value: float | int) -> str:
+def _format_hash_number(value: Any) -> str:
     if isinstance(value, bool):
         return "1" if value else "0"
     if isinstance(value, float):
@@ -667,9 +668,7 @@ def load_recipe_links(db_path: pathlib.Path = DEFAULT_DB_PATH) -> dict[str, list
             url = str(row["url"] or "")
             plotter_tid = row["plotter_tool_dataset_id"]
             plotter_tid_s = None if plotter_tid is None or plotter_tid == "" else str(plotter_tid)
-            links_by_hash.setdefault(recipe_hash, []).append(
-                RecipeLinkRecord(link_type=link_type, url=url, plotter_tool_dataset_id=plotter_tid_s)
-            )
+            links_by_hash.setdefault(recipe_hash, []).append(RecipeLinkRecord(link_type=link_type, url=url, plotter_tool_dataset_id=plotter_tid_s))
     return links_by_hash
 
 

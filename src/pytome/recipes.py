@@ -1,9 +1,8 @@
-from collections.abc import Sequence, Iterable
-from enum import IntEnum
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Optional
+from enum import IntEnum
 
-from .effects import NUMBER_OF_EFFECTS, Effects, PotionBases, Compatibility
+from .effects import NUMBER_OF_EFFECTS, Compatibility, Effects, PotionBases
 from .ingredients import NUMBER_OF_INGREDIENTS, NUMBER_OF_SALTS, Ingredients, Salts
 
 
@@ -132,7 +131,7 @@ class Recipe:
         return (sum(self.effect_tier_list) <= 5) and all(0 <= tier <= 3 for tier in self.effect_tier_list)
 
     # calculate the base price of a recipe.
-    def base_price(self, required_effects: Optional[list[Effects]] = None) -> float:
+    def base_price(self, required_effects: list[Effects] | None = None) -> float:
 
         # Provide none to calculate merchant base price (requesting all effects.)
         _tier_mult = [0, 0.4, 0.7, 1.0]
@@ -220,7 +219,7 @@ class RecipeLink:
     type: LinkType
     url: str
     #: Decoded ``datasetId`` from a Potionous plotter URL (tool/game data revision), not pyTome SQLite.
-    plotter_tool_dataset_id: Optional[str] = None
+    plotter_tool_dataset_id: str | None = None
 
 
 def test():

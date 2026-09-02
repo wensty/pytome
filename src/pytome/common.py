@@ -4,21 +4,22 @@ Common data and functions for the pyTome project.
 Some vulnerable tome reading functions are implemented here.
 """
 
-from pathlib import Path
-from hashlib import md5
+import base64
 import gzip
 import json
 import os
 import pickle
 import re
 import sys
-from typing import Any, Optional
-import base64
 import zlib
-from urllib.parse import parse_qs, unquote, urlparse
 from enum import IntEnum
+from hashlib import md5
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, unquote, urlparse
 
 import openpyxl
+
 from .utility import SheetImageLoader
 
 
@@ -55,7 +56,7 @@ def _resolve_user_data_dir(app_name: str) -> Path:
     return base / app_name
 
 
-def decode_plotter_data(data: str) -> Optional[str]:
+def decode_plotter_data(data: str) -> str | None:
     """Decode plotter payload (URL-safe base64 + zlib after first byte) to UTF-8 text."""
     try:
         data = unquote(data).strip()
@@ -79,7 +80,7 @@ def decode_plotter_data(data: str) -> Optional[str]:
         return None
 
 
-def extract_plotter_encoded_segment_from_url(url: str) -> Optional[str]:
+def extract_plotter_encoded_segment_from_url(url: str) -> str | None:
     """
     Extract the encoded `data` payload from Potionous plotter links, e.g.:
       https://potionous.app/plotter?data=...
@@ -159,7 +160,7 @@ def parse_potionous_plotter_decoded_text(decoded_text: str) -> tuple[str, str, d
     return base_lc, dataset_id.strip(), raw
 
 
-def plotter_tool_dataset_id_from_url(url: str) -> Optional[str]:
+def plotter_tool_dataset_id_from_url(url: str) -> str | None:
     """
     Return the decoded Potionous ``datasetId`` from a plotter URL, if ``url`` parses as a plotter payload.
 

@@ -4,7 +4,11 @@ from pathlib import Path
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from ..customer_database import build_customer_database, load_customer_requests, load_story_lines
+from ..customer_database import (
+    build_customer_database,
+    load_customer_requests,
+    load_story_lines,
+)
 from ..effects import Effects
 from .font_utils import text_height_for_point_size
 from .icons import IconCache

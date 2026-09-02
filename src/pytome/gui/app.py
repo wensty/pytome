@@ -6,6 +6,8 @@ from pathlib import Path
 
 from PyQt6 import QtWidgets
 
+from pytome.salty_skirt_optimizer import SaltySkirtReport
+
 from ..common import CACHE_DATA_DIR, DB_DATA_DIR
 from .compatibility_tab import CompatibilityTab
 from .customer_tab import CustomerTab
@@ -56,6 +58,8 @@ class TomeApp(QtWidgets.QMainWindow):
         # "none" | "price" | "materials"
         self.query_result_sort = "none"
         self.salty_skirt_report = None
+        # Salty Skirt MILP/LP objective: "materials" | "price"
+        self.salty_skirt_objective = "materials"
         # Cost / material metrics for Query sort + icon view columns: "single" | "batch"
         self.recipe_production_scale = "single"
         self._option_listeners: list[object] = []
@@ -171,6 +175,9 @@ class TomeApp(QtWidgets.QMainWindow):
         rps = str(payload.get("recipe_production_scale", "") or "").strip().lower()
         if rps in {"single", "batch"}:
             self.recipe_production_scale = rps
+        sso = str(payload.get("salty_skirt_objective", "") or "").strip().lower()
+        if sso in {"materials", "price"}:
+            self.salty_skirt_objective = sso
         self._sync_salty_skirt_material_scalars()
 
     def _save_options_to_file(self) -> None:
@@ -195,6 +202,7 @@ class TomeApp(QtWidgets.QMainWindow):
             "salt_material_source": self.salt_material_source,
             "query_result_sort": self.query_result_sort,
             "recipe_production_scale": self.recipe_production_scale,
+            "salty_skirt_objective": self.salty_skirt_objective,
         }
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -308,6 +316,12 @@ class TomeApp(QtWidgets.QMainWindow):
         self._save_options_to_file()
         self._notify_option_listeners()
 
+    def set_salty_skirt_objective(self, value: str) -> None:
+        if value not in {"materials", "price"}:
+            return
+        self.salty_skirt_objective = value
+        self._save_options_to_file()
+
     def _sync_salty_skirt_material_scalars(self) -> None:
         from ..ingredients import set_salty_skirt_material_scalar_per_grain
         from ..salty_skirt_optimizer import ingredient_material_scalar_per_grain_from_report
@@ -317,7 +331,7 @@ class TomeApp(QtWidgets.QMainWindow):
         else:
             set_salty_skirt_material_scalar_per_grain(None)
 
-    def apply_salty_skirt_report(self, report: object) -> None:
+    def apply_salty_skirt_report(self, report: SaltySkirtReport) -> None:
         """Store last Salty Skirt solve and refresh salt material scalars when that option is active."""
         self.salty_skirt_report = report
         self._sync_salty_skirt_material_scalars()

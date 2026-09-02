@@ -1,13 +1,12 @@
-from enum import IntEnum
-from typing import Union
-from hashlib import md5
 import gzip
 import pickle
+from enum import IntEnum
+from hashlib import md5
 
 import openpyxl
-from .utility import SheetImageLoader
 
 from .common import ASSET_DATA_DIR, CACHE_DATA_DIR, effect_md5s
+from .utility import SheetImageLoader
 
 NUMBER_OF_EFFECTS = 41
 
@@ -270,12 +269,12 @@ class Effects(IntEnum):
     def effect_type(self) -> EffectTypes:
         return EffectTypes[_effect_types[self]]
 
-    def exists_in_base(self, base: Union[int, PotionBases]) -> bool:
+    def exists_in_base(self, base: int | PotionBases) -> bool:
         if isinstance(base, int):
             base = PotionBases(base)
-        return self in base_effects[base].keys()
+        return self in base_effects[base]
 
-    def dull_reachable_tier(self, base: Union[int, PotionBases]) -> int:
+    def dull_reachable_tier(self, base: int | PotionBases) -> int:
         if isinstance(base, int):
             base = PotionBases(base)
         return 0 if not self.exists_in_base(base) else 1 if abs(base_effects[base][self].angle) >= 72 else 2 if abs(base_effects[base][self].angle) >= 12 else 3

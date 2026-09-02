@@ -1,6 +1,6 @@
 import string
+from collections.abc import Callable
 from io import BytesIO
-from typing import Callable
 
 from PIL import Image
 

@@ -5,6 +5,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from ..effects import Effects, PotionBases
 from ..ingredients import Ingredients, Salts
 from ..profit import Difficulty, ProfitStat, calculate_profit
+from ..recipes import EffectTierList, IngredientNumList, Recipe, SaltGrainList
 from ..requirements import (
     AddHalfIngredient,
     AddOneIngredient,
@@ -18,7 +19,6 @@ from ..requirements import (
     StrongRecipe,
     WeakRecipe,
 )
-from ..recipes import EffectTierList, IngredientNumList, Recipe, SaltGrainList
 from .font_utils import text_height_for_point_size
 from .icons import IconCache
 from .shared import (
@@ -418,7 +418,10 @@ class ProfitTab(QtWidgets.QWidget):
                     idx = combo.findText(str(current_value))
                     if idx >= 0:
                         combo.setCurrentIndex(idx)
-            elif combo in (self.profit_add_ingredient, self.profit_half_ingredient, self.profit_exclude_ingredient, self.profit_base, self.profit_not_base) and combo.count() > 0:
+            elif (
+                combo in (self.profit_add_ingredient, self.profit_half_ingredient, self.profit_exclude_ingredient, self.profit_base, self.profit_not_base)
+                and combo.count() > 0
+            ):
                 combo.setCurrentIndex(combo.count() - 1)
         for combo in popup_target_combos:
             if dropdown_mode == "matrix_large":
@@ -740,9 +743,7 @@ class ProfitTab(QtWidgets.QWidget):
                         allowed_bases = [base for base in PotionBases if base != PotionBases.Unknown and base != forbidden]
                     else:
                         allowed_bases = [base for base in PotionBases if base != PotionBases.Unknown]
-                    effect_ok = any(
-                        any(effect.dull_reachable_tier(allowed_base) == 3 for allowed_base in allowed_bases) for effect in parsed_effects
-                    )
+                    effect_ok = any(any(effect.dull_reachable_tier(allowed_base) == 3 for allowed_base in allowed_bases) for effect in parsed_effects)
                     if not effect_ok:
                         self.profit_request_dull.setChecked(False)
         finally:

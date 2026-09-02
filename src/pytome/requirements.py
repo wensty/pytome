@@ -1,8 +1,8 @@
 from abc import ABC, abstractmethod
 
-from .recipes import Recipe, PotionBases
-from .effects import Effects, Compatibility
+from .effects import Compatibility, Effects
 from .ingredients import Ingredients
+from .recipes import PotionBases, Recipe
 
 
 class Requirements(ABC):

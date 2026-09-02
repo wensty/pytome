@@ -28,7 +28,13 @@ from ..recipe_database import (
     replace_recipe_comments_by_hash,
     replace_recipe_links_by_hash,
 )
-from ..recipes import CommentType, DullLowlanderStatus, LOWLANDER_STATUS_RGB, LinkType, Recipe
+from ..recipes import (
+    LOWLANDER_STATUS_RGB,
+    CommentType,
+    DullLowlanderStatus,
+    LinkType,
+    Recipe,
+)
 from .icons import IconCache
 from .shared import _format_recipe
 
@@ -126,7 +132,7 @@ def _build_cells_from_db(
     cells: dict[PotionBases, dict[Effects, dict[Ingredients, DullLowlanderCell]]] = {}
     for base in (PotionBases.Water, PotionBases.Oil, PotionBases.Wine):
         effect_map: dict[Effects, dict[Ingredients, DullLowlanderCell]] = {}
-        for effect in base_effects.get(base, {}).keys():
+        for effect in base_effects.get(base, {}):
             ingredient_map: dict[Ingredients, DullLowlanderCell] = {}
             for ingredient in Ingredients:
                 key = (base, effect, ingredient)

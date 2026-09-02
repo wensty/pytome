@@ -2,10 +2,11 @@ import pickle
 import re
 from hashlib import md5
 from pathlib import Path
-from typing import Optional, Union
 
 import openpyxl
 
+from . import legendary as Legendary
+from . import single_effect as SingleEffect
 from .common import (
     ASSET_DATA_DIR,
     PlotterPayloadError,
@@ -15,24 +16,27 @@ from .common import (
     parse_potionous_plotter_decoded_text,
 )
 from .effects import NUMBER_OF_EFFECTS, Effects
-from .utility import SheetImageLoader
 from .recipes import (
-    Recipe,
-    PotionBases,
+    LOWLANDER_STATUS_RGB,
+    NUMBER_OF_INGREDIENTS,
+    NUMBER_OF_SALTS,
     Comment,
     CommentType,
-    LinkType,
-    RecipeLink,
-    DullLowlanderComment,
     DullLowlanderCellStatus,
-    LOWLANDER_STATUS_RGB,
+    DullLowlanderComment,
+    IngredientNumList,
+    Ingredients,
+    LinkType,
+    Potion,
+    PotionBases,
+    Recipe,
+    RecipeLink,
+    SaltGrainList,
+    Salts,
 )
-from .recipes import Ingredients, Salts, NUMBER_OF_INGREDIENTS, NUMBER_OF_SALTS
-from .recipes import Potion, IngredientNumList, SaltGrainList
-from . import legendary as Legendary
-from . import single_effect as SingleEffect
+from .utility import SheetImageLoader
 
-Numerical = Union[int, float]
+# Numerical = Union[int, float]
 Correction = {"Stentch": "Stench", "Rejuvination": "Rejuvenation"}
 _PLOTTER_BASE_BY_LC = {"water": PotionBases.Water, "oil": PotionBases.Oil, "wine": PotionBases.Wine}
 
@@ -70,7 +74,7 @@ def _plotter_link_from_cell(cell) -> str:
     return ""
 
 
-def _decode_potionous_plotter_url(plotter_link: str, *, row_context: str = "") -> tuple[PotionBases, Optional[str]]:
+def _decode_potionous_plotter_url(plotter_link: str, *, row_context: str = "") -> tuple[PotionBases, str | None]:
     """Decode Potionous plotter URL to base + ``datasetId``. Returns ``(Unknown, None)`` on failure."""
     if not (plotter_link or "").strip():
         return PotionBases.Unknown, None
@@ -84,17 +88,70 @@ def _decode_potionous_plotter_url(plotter_link: str, *, row_context: str = "") -
         base_lc, _dataset_id, _parsed = parse_potionous_plotter_decoded_text(decoded)
     except PlotterPayloadError as exc:
         suffix = f" [{row_context}]" if row_context else ""
-        print(f"Salty Skirt plotter payload invalid{suffix}: {exc}")
+        print(f"Plotter payload invalid{suffix}: {exc}")
         return PotionBases.Unknown, None
     return _PLOTTER_BASE_BY_LC[base_lc], _dataset_id
 
 
 def to_int(x):
-    if isinstance(x, Numerical):
+    if isinstance(x, int | float):
         return int(x)
     if isinstance(x, str) and x.isnumeric():
         return int(x)
     return 0
+
+
+def _potion_from_effect_icon_row(image_loader: SheetImageLoader, row: int) -> Potion:
+    col_letters = "ABCDE"
+    effect_tiers = [0] * NUMBER_OF_EFFECTS
+    for col in range(5):
+        addr = f"{col_letters[col]}{row}"
+        if image_loader.image_in(addr):
+            effect_icon = image_loader.get(addr)
+            effect_md5 = md5(pickle.dumps(effect_icon)).hexdigest()
+            effect = effect_md5s[effect_md5]
+            effect_tiers[effect] += 1
+    return Potion(effect_tiers)
+
+
+def _append_note_and_salt_comments(
+    sheet,
+    row: int,
+    recipe: Recipe,
+    comments: list[Comment],
+    *,
+    plotter_cell,
+    note_col: int,
+    salt_comment_cols: dict[int, CommentType],
+) -> None:
+    comment_plotter = plotter_cell.comment
+    if comment_plotter is not None:
+        comment_text = comment_plotter.text
+        comment_author = comment_plotter.author if comment_plotter.author else "Anonymous"
+        comments.append(Comment(recipe, CommentType.Plotter, comment_author, comment_text))
+
+    note_cell = sheet.cell(row, note_col)
+    recipe_note = note_cell.value
+    if recipe_note:
+        comments.append(Comment(recipe, CommentType.Note, "Anonymous", str(recipe_note)))
+
+    recipe_note_comment = note_cell.comment
+    if recipe_note_comment is not None:
+        comment_text = recipe_note_comment.text
+        comment_author = recipe_note_comment.author if recipe_note_comment.author != "None" else "Anonymous"
+        comments.append(Comment(recipe, CommentType.NoteComment, comment_author, comment_text))
+
+    recipe_note_link = note_cell.hyperlink
+    if recipe_note_link:
+        comments.append(Comment(recipe, CommentType.NoteLink, "Anonymous", recipe_note_link.target or ""))
+
+    for col, comment_type in salt_comment_cols.items():
+        salt_comment = sheet.cell(row, col).comment
+        if salt_comment is None:
+            continue
+        comment_text = salt_comment.text
+        comment_author = salt_comment.author if salt_comment.author != "None" else "Anonymous"
+        comments.append(Comment(recipe, comment_type, comment_author, comment_text))
 
 
 def read_tome_recipes(tome_path: str | Path | None = None):
@@ -132,7 +189,7 @@ def read_tome_recipes(tome_path: str | Path | None = None):
                     key = "".join([groups[0], groups[1]])
                     key = Correction.get(key, key)
                     tier = tome_recipe_dump.cell(row, 2).value
-                    if isinstance(tier, Numerical):
+                    if isinstance(tier, int | float):
                         tier = int(tier)
                         if not 1 <= tier <= 3:
                             print(f"Unexpected tier {tier} for single effects found at row {row}.")
@@ -199,21 +256,13 @@ def read_tome_recipes(tome_path: str | Path | None = None):
 
     ### Reading SaltySkirt page.
     tome_salty_skirt = tome["Salty Skirt"]
-    col_letters = "ABCDE"
     image_loader = SheetImageLoader(tome_salty_skirt)
     salty_skirt_count = 0
     salty_skirt_unknown_base = 0
 
     for row in range(10, 204):  # currently not collecting backups.
         if image_loader.image_in(f"A{row}"):  # recipe row.
-            effect_tiers = [0] * NUMBER_OF_EFFECTS
-            for col in range(5):
-                if image_loader.image_in(f"{col_letters[col]}{row}"):
-                    effect_icon = image_loader.get(f"{col_letters[col]}{row}")
-                    effect_md5 = md5(pickle.dumps(effect_icon)).hexdigest()
-                    effect = effect_md5s[effect_md5]
-                    effect_tiers[effect] += 1
-            potion = Potion(effect_tiers)
+            potion = _potion_from_effect_icon_row(image_loader, row)
             # We can not retrieve the base from the page itself.
             _ingredient_nums = [0] * NUMBER_OF_INGREDIENTS
             _ingredient_nums[Ingredients.PhantomSkirt] += to_int(tome_salty_skirt.cell(row, 16).value)
@@ -293,6 +342,78 @@ def read_tome_recipes(tome_path: str | Path | None = None):
             f"Note: {salty_skirt_unknown_base} Salty Skirt row(s) use Unknown base "
             "(column G had no usable plotter URL in the hyperlink or cell text, or decoding failed)."
         )
+
+    ### Reading Salty X (manually gold-optimized legendary recipes).
+    # Layout: A–E effect icons, G plotter (text/hyperlink may both be empty), H notes,
+    # L/M/N Moon/Sun/Life salt, O–BT all 58 herbs, BU/BV Void/Philo salt.
+    # Rows 204+ ("Backups") are skipped, matching Salty Skirt.
+    salty_x_name = "Salty X (Gold cost, under test)"
+    salty_x_count = 0
+    salty_x_unknown_base = 0
+    salty_x_missing_plotter = 0
+    if salty_x_name not in tome.sheetnames:
+        print(f"Sheet {salty_x_name!r} not found; skipping.")
+    else:
+        tome_salty_x = tome[salty_x_name]
+        image_loader_x = SheetImageLoader(tome_salty_x)
+        salty_x_salt_cols = {
+            Salts.Moon: 12,
+            Salts.Sun: 13,
+            Salts.Life: 14,
+            Salts.Void: 73,
+            Salts.Philosopher: 74,
+        }
+        salty_x_salt_comment_types = {
+            12: CommentType.MoonSalt,
+            13: CommentType.SunSalt,
+            14: CommentType.LifeSalt,
+            73: CommentType.VoidSalt,
+            74: CommentType.PhiloSalt,
+        }
+        for row in range(8, 204):
+            if not image_loader_x.image_in(f"A{row}"):
+                continue
+            potion = _potion_from_effect_icon_row(image_loader_x, row)
+            _ingredient_nums = [to_int(tome_salty_x.cell(row, 15 + idx).value) for idx in range(NUMBER_OF_INGREDIENTS)]
+            ingredient_num_list = IngredientNumList(_ingredient_nums)
+            _salt_grains = [0] * NUMBER_OF_SALTS
+            for salt, col in salty_x_salt_cols.items():
+                _salt_grains[int(salt)] += to_int(tome_salty_x.cell(row, col).value)
+            salt_grain_list = SaltGrainList(_salt_grains)
+            plotter_cell = tome_salty_x.cell(row, 7)
+            plotter_link = _plotter_link_from_cell(plotter_cell)
+            if not plotter_link:
+                salty_x_missing_plotter += 1
+            base, plotter_ds = _decode_potionous_plotter_url(plotter_link, row_context=f"Salty X row {row}")
+            recipe = Recipe(base, potion, ingredient_num_list, salt_grain_list, hidden=False)
+            if recipe not in recipe_dump:
+                recipe_dump.add(recipe)
+                salty_x_count += 1
+            if base == PotionBases.Unknown:
+                salty_x_unknown_base += 1
+            if plotter_link:
+                links.append(RecipeLink(recipe, LinkType.Plotter, plotter_link, plotter_tool_dataset_id=plotter_ds))
+            _append_note_and_salt_comments(
+                tome_salty_x,
+                row,
+                recipe,
+                comments,
+                plotter_cell=plotter_cell,
+                note_col=8,
+                salt_comment_cols=salty_x_salt_comment_types,
+            )
+        print(f"Completed reading {salty_x_count} additional recipes from salty X page.")
+        if salty_x_missing_plotter:
+            print(
+                f"Note: {salty_x_missing_plotter} Salty X row(s) have no plotter text or hyperlink "
+                "(still imported; base is Unknown unless a URL could be decoded)."
+            )
+        if salty_x_unknown_base:
+            print(
+                f"Note: {salty_x_unknown_base} Salty X row(s) use Unknown base "
+                "(column G had no usable plotter URL in the hyperlink or cell text, or decoding failed)."
+            )
+
     print(f"Read {len(comments)} comments in total.")
     print(f"Read {len(links)} links in total.")
     return recipe_dump, comments, links

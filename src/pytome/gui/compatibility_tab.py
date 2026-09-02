@@ -2,8 +2,7 @@ from __future__ import annotations
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from ..effects import EffectTypes, Effects
-from ..effects import Compatibility
+from ..effects import Compatibility, Effects, EffectTypes
 from .icons import IconCache
 
 

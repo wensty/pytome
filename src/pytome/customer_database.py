@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import pathlib
 import sqlite3
-from typing import Iterable
+from collections.abc import Iterable
 
 from .common import DB_DATA_DIR
 from .effects import Effects
-from .read_tome_customers import read_tome_customers_requests, CustomerRequest
+from .read_tome_customers import CustomerRequest, read_tome_customers_requests
 
 DEFAULT_CUSTOMER_DB_PATH = DB_DATA_DIR / "tome.sqlite3"
 

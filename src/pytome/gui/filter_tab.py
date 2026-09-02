@@ -8,13 +8,9 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from ..common import ASSET_DATA_DIR, element_colors, plotter_tool_dataset_id_from_url
 from ..effects import Effects, PotionBases
 from ..ingredients import Ingredients, Salts
-from ..recipe_metrics import (
-    format_equiv_cost,
-    format_equiv_materials,
-    recipe_material_unit_total,
-    recipe_preset_gold_total,
-)
 from ..recipe_database import (
+    RecipeCommentRecord,
+    RecipeLinkRecord,
     add_recipe,
     build_database_from_tome,
     delete_recipe_by_hash,
@@ -23,14 +19,25 @@ from ..recipe_database import (
     load_recipe_comments,
     load_recipe_links,
     load_recipes,
-    RecipeCommentRecord,
-    RecipeLinkRecord,
+    recipe_hash_exists,
     replace_recipe_comments_by_hash,
     replace_recipe_links_by_hash,
-    recipe_hash_exists,
     update_recipe_by_hash,
 )
-from ..recipes import CommentType, LinkType
+from ..recipe_metrics import (
+    format_equiv_cost,
+    format_equiv_materials,
+    recipe_material_unit_total,
+    recipe_preset_gold_total,
+)
+from ..recipes import (
+    CommentType,
+    EffectTierList,
+    IngredientNumList,
+    LinkType,
+    Recipe,
+    SaltGrainList,
+)
 from ..requirements import (
     Accepted,
     AddHalfIngredient,
@@ -42,7 +49,6 @@ from ..requirements import (
     WeakRecipe,
     count_extra_effects,
 )
-from ..recipes import EffectTierList, IngredientNumList, Recipe, SaltGrainList
 from .font_utils import text_height_for_point_size
 from .icons import IconCache
 from .shared import (
