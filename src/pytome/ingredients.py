@@ -222,11 +222,13 @@ class Ingredients(IntEnum):
         return IngredientElement(self // 7)
 
 
-AssumedGoldPerGrain = [0.08, 0.22, 0.18, 1.22, 2.83]
+AssumedGoldPerGrain = [0.083959, 0.223078, 0.178702, 1.223571, 2.83437]
 AssumedIngredientPerGrain = [0.00122, 0.00268, 0.00209, 0.01473, 0.03039]
 
-# One scalar per salt: sum of MILP ingredient-slot demand per grain from the last Salty Skirt solve.
+# One scalar per salt: sum of MILP ingredient-slot demand per grain from the materials-mode Salty Skirt solve.
 _salty_skirt_material_scalar_per_grain: list[float] | None = None
+# Gold per grain from the price-mode Salty Skirt solve (LP mix cost per produced grain).
+_salty_skirt_gold_per_grain: list[float] | None = None
 
 
 def set_salty_skirt_material_scalar_per_grain(values: list[float] | None) -> None:
@@ -241,6 +243,20 @@ def set_salty_skirt_material_scalar_per_grain(values: list[float] | None) -> Non
 
 def salty_skirt_material_scalar_per_grain_list() -> list[float] | None:
     return None if _salty_skirt_material_scalar_per_grain is None else list(_salty_skirt_material_scalar_per_grain)
+
+
+def set_salty_skirt_gold_per_grain(values: list[float] | None) -> None:
+    global _salty_skirt_gold_per_grain
+    if values is None:
+        _salty_skirt_gold_per_grain = None
+        return
+    if len(values) != NUMBER_OF_SALTS:
+        raise ValueError(f"Expected {NUMBER_OF_SALTS} salt gold values, got {len(values)}")
+    _salty_skirt_gold_per_grain = [float(v) for v in values]
+
+
+def salty_skirt_gold_per_grain_list() -> list[float] | None:
+    return None if _salty_skirt_gold_per_grain is None else list(_salty_skirt_gold_per_grain)
 
 
 class Salts(IntEnum):
@@ -259,10 +275,23 @@ class Salts(IntEnum):
 
     @property
     def gold_per_grain(self) -> float:
-        """
-        gold cost per grain.
-        """
+        """Preset gold cost per grain."""
         return AssumedGoldPerGrain[self]
+
+    def gold_per_grain_value(self, *, salt_price_source: str = "preset") -> float:
+        """
+        Gold cost per grain of this salt.
+
+        ``salt_price_source``:
+          - ``preset``: ``AssumedGoldPerGrain`` (fixed table).
+          - ``salty_skirt``: price-mode Salty Skirt solve (LP gold per produced grain);
+            falls back to preset if no price-mode solve is loaded.
+        """
+        if salt_price_source == "salty_skirt":
+            prices = salty_skirt_gold_per_grain_list()
+            if prices is not None:
+                return float(prices[int(self)])
+        return float(AssumedGoldPerGrain[self])
 
     def ingredient_per_grain(self, *, salt_material_source: str = "preset") -> float:
         """
@@ -270,8 +299,8 @@ class Salts(IntEnum):
 
         ``salt_material_source``:
           - ``preset``: ``AssumedIngredientPerGrain`` (fixed table).
-          - ``salty_skirt``: last Salty Skirt solve (sum of LP ingredient-slot demand per grain);
-            falls back to preset if no solve is loaded.
+          - ``salty_skirt``: materials-mode Salty Skirt solve (sum of LP ingredient-slot demand per grain);
+            falls back to preset if no materials-mode solve is loaded.
         """
         if salt_material_source == "salty_skirt":
             scalars = salty_skirt_material_scalar_per_grain_list()

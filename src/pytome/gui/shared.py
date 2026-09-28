@@ -2,12 +2,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from enum import IntEnum
-from typing import Type, TypeVar
+from typing import TypeVar
 
 from ..effects import Effects, PotionBases
 from ..ingredients import Ingredients, Salts
 from ..recipes import EffectTierList
-
 
 EnumValue = TypeVar("EnumValue", bound=IntEnum)
 
@@ -16,7 +15,7 @@ def _normalize_name(value: str) -> str:
     return "".join(ch for ch in value.lower() if ch.isalnum())
 
 
-def _build_enum_lookup(enum_cls: Type[EnumValue], name_attr: str | None = None) -> dict[str, EnumValue]:
+def _build_enum_lookup(enum_cls: type[EnumValue], name_attr: str | None = None) -> dict[str, EnumValue]:
     lookup: dict[str, EnumValue] = {}
     for member in enum_cls:
         lookup[_normalize_name(member.name)] = member
@@ -76,7 +75,7 @@ def _parse_tristate(raw: str) -> bool | None:
 
 def _parse_ranges(
     raw: str,
-    enum_cls: Type[EnumValue],
+    enum_cls: type[EnumValue],
     name_attr: str | None = None,
 ) -> dict[EnumValue, tuple[float | None, float | None]]:
     if not raw.strip():
@@ -108,7 +107,7 @@ def _parse_ranges(
     return ranges
 
 
-def _parse_amounts(raw: str, enum_cls: Type[EnumValue], name_attr: str) -> dict[EnumValue, float]:
+def _parse_amounts(raw: str, enum_cls: type[EnumValue], name_attr: str) -> dict[EnumValue, float]:
     if not raw.strip():
         return {}
     lookup = _build_enum_lookup(enum_cls, name_attr)
@@ -162,7 +161,7 @@ def _format_nonzero(values: list[tuple[str, float | int]]) -> str:
     return ", ".join(parts) if parts else "None"
 
 
-def _format_count(value: float | int) -> str:
+def _format_count(value: float) -> str:
     if isinstance(value, float):
         if value.is_integer():
             return str(int(value))
@@ -194,7 +193,7 @@ def _append_csv(current: str, value: str) -> str:
     return ", ".join(parts)
 
 
-def _upsert_pair_csv(current: str, name: str, value: float | int) -> str:
+def _upsert_pair_csv(current: str, name: str, value: float) -> str:
     name = name.strip()
     if not name:
         return current

@@ -1465,7 +1465,8 @@ class RecipeIconWindow(QtWidgets.QDialog):
 
             psc = str(getattr(self.app, "recipe_production_scale", "single"))
             sms = str(getattr(self.app, "salt_material_source", "preset"))
-            gold = recipe_preset_gold_total(recipe, production_scale=psc)
+            sps = str(getattr(self.app, "salt_price_source", "preset"))
+            gold = recipe_preset_gold_total(recipe, salt_price_source=sps, production_scale=psc)
             mats = recipe_material_unit_total(recipe, salt_material_source=sms, production_scale=psc)
             cost_item = QtWidgets.QTableWidgetItem(format_equiv_cost(gold))
             cost_item.setTextAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
@@ -1749,13 +1750,8 @@ class FilterTab(QtWidgets.QWidget):
         actions.addWidget(QtWidgets.QLabel("Sort"))
         self.result_sort_combo = QtWidgets.QComboBox()
         self.result_sort_combo.addItem("None", "none")
-        self.result_sort_combo.addItem("Price (gold: ingredients + salts, preset)", "price")
-        self.result_sort_combo.addItem("Materials (1 per herb + salt→herb ratio)", "materials")
-        self.result_sort_combo.setToolTip(
-            "Uses Options → Query → cost / batch basis (single vs batch scaling).\n"
-            "Price: shop gold + AssumedGoldPerGrain for salts.\n"
-            "Materials: herb counts + salt grains × equiv / grain from Options salt accounting."
-        )
+        self.result_sort_combo.addItem("Gold", "price")
+        self.result_sort_combo.addItem("Ingredient", "materials")
         actions.addWidget(self.result_sort_combo)
         actions.addStretch(1)
         layout.addLayout(actions)
@@ -2320,7 +2316,8 @@ class FilterTab(QtWidgets.QWidget):
             sort_mode = str(getattr(self.app, "query_result_sort", "none"))
             psc = str(getattr(self.app, "recipe_production_scale", "single"))
             if sort_mode == "price":
-                recipes.sort(key=lambda r: recipe_preset_gold_total(r, production_scale=psc))
+                sps = str(getattr(self.app, "salt_price_source", "preset"))
+                recipes.sort(key=lambda r: recipe_preset_gold_total(r, salt_price_source=sps, production_scale=psc))
             elif sort_mode == "materials":
                 sms = str(getattr(self.app, "salt_material_source", "preset"))
                 recipes.sort(key=lambda r: recipe_material_unit_total(r, salt_material_source=sms, production_scale=psc))

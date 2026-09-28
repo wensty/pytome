@@ -55,9 +55,12 @@ class TomeApp(QtWidgets.QMainWindow):
         self.salty_skirt_divider_height_px = 28
         # "preset" | "salty_skirt" — how salt grains translate to material score (Options + material sort).
         self.salt_material_source = "preset"
+        # "preset" | "salty_skirt" — how salt grains translate to gold (Options + price sort).
+        self.salt_price_source = "preset"
         # "none" | "price" | "materials"
         self.query_result_sort = "none"
         self.salty_skirt_report = None
+        self.salty_skirt_reports: dict[str, object] = {}
         # Salty Skirt MILP/LP objective: "materials" | "price"
         self.salty_skirt_objective = "materials"
         # Cost / material metrics for Query sort + icon view columns: "single" | "batch"
@@ -169,6 +172,9 @@ class TomeApp(QtWidgets.QMainWindow):
         sms = str(payload.get("salt_material_source", "") or "").strip().lower()
         if sms in {"preset", "salty_skirt"}:
             self.salt_material_source = sms
+        sps = str(payload.get("salt_price_source", "") or "").strip().lower()
+        if sps in {"preset", "salty_skirt"}:
+            self.salt_price_source = sps
         qrs = str(payload.get("query_result_sort", "") or "").strip().lower()
         if qrs in {"none", "price", "materials"}:
             self.query_result_sort = qrs
@@ -179,6 +185,7 @@ class TomeApp(QtWidgets.QMainWindow):
         if sso in {"materials", "price"}:
             self.salty_skirt_objective = sso
         self._sync_salty_skirt_material_scalars()
+        self._sync_salty_skirt_gold_per_grain()
 
     def _save_options_to_file(self) -> None:
         path = self._options_file_path()
@@ -200,6 +207,7 @@ class TomeApp(QtWidgets.QMainWindow):
             "salty_skirt_row_height_px": self.salty_skirt_row_height_px,
             "salty_skirt_divider_height_px": self.salty_skirt_divider_height_px,
             "salt_material_source": self.salt_material_source,
+            "salt_price_source": self.salt_price_source,
             "query_result_sort": self.query_result_sort,
             "recipe_production_scale": self.recipe_production_scale,
             "salty_skirt_objective": self.salty_skirt_objective,
@@ -303,6 +311,14 @@ class TomeApp(QtWidgets.QMainWindow):
         self._save_options_to_file()
         self._notify_option_listeners()
 
+    def set_salt_price_source(self, value: str) -> None:
+        if value not in {"preset", "salty_skirt"}:
+            return
+        self.salt_price_source = value
+        self._sync_salty_skirt_gold_per_grain()
+        self._save_options_to_file()
+        self._notify_option_listeners()
+
     def set_query_result_sort(self, value: str) -> None:
         if value not in {"none", "price", "materials"}:
             return
@@ -322,19 +338,43 @@ class TomeApp(QtWidgets.QMainWindow):
         self.salty_skirt_objective = value
         self._save_options_to_file()
 
+    def _salty_skirt_report_for(self, objective: str):
+        reports = getattr(self, "salty_skirt_reports", {}) or {}
+        if objective in reports:
+            return reports[objective]
+        last = self.salty_skirt_report
+        if last is not None and str(getattr(last, "objective", "")) == objective:
+            return last
+        return None
+
     def _sync_salty_skirt_material_scalars(self) -> None:
         from ..ingredients import set_salty_skirt_material_scalar_per_grain
         from ..salty_skirt_optimizer import ingredient_material_scalar_per_grain_from_report
 
-        if self.salt_material_source == "salty_skirt" and self.salty_skirt_report is not None:
-            set_salty_skirt_material_scalar_per_grain(ingredient_material_scalar_per_grain_from_report(self.salty_skirt_report))
+        report = self._salty_skirt_report_for("materials")
+        if self.salt_material_source == "salty_skirt" and report is not None:
+            set_salty_skirt_material_scalar_per_grain(ingredient_material_scalar_per_grain_from_report(report))
         else:
             set_salty_skirt_material_scalar_per_grain(None)
 
+    def _sync_salty_skirt_gold_per_grain(self) -> None:
+        from ..ingredients import set_salty_skirt_gold_per_grain
+        from ..salty_skirt_optimizer import gold_per_grain_from_report
+
+        report = self._salty_skirt_report_for("price")
+        if self.salt_price_source == "salty_skirt" and report is not None:
+            set_salty_skirt_gold_per_grain(gold_per_grain_from_report(report))
+        else:
+            set_salty_skirt_gold_per_grain(None)
+
     def apply_salty_skirt_report(self, report: SaltySkirtReport) -> None:
-        """Store last Salty Skirt solve and refresh salt material scalars when that option is active."""
+        """Store a Salty Skirt solve (by objective) and refresh salt→material / salt→gold tables."""
         self.salty_skirt_report = report
+        objective = str(getattr(report, "objective", "materials"))
+        if objective in {"materials", "price"}:
+            self.salty_skirt_reports[objective] = report
         self._sync_salty_skirt_material_scalars()
+        self._sync_salty_skirt_gold_per_grain()
 
     def set_db_path(self, value: str) -> None:
         value = value.strip()
@@ -342,6 +382,7 @@ class TomeApp(QtWidgets.QMainWindow):
             return
         self.db_path = value
         self.salty_skirt_report = None
+        self.salty_skirt_reports = {}
         self._load_options_from_file()
         self._notify_option_listeners()
 

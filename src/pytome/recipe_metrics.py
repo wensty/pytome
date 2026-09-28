@@ -11,6 +11,7 @@ from .ingredients import (
     AssumedGoldPerGrain,
     AssumedIngredientPerGrain,
     Ingredients,
+    salty_skirt_gold_per_grain_list,
     salty_skirt_material_scalar_per_grain_list,
 )
 from .recipes import Recipe
@@ -43,15 +44,21 @@ def recipe_material_unit_total(recipe: Recipe, *, salt_material_source: str, pro
     return float(total)
 
 
-def recipe_preset_gold_total(recipe: Recipe, *, production_scale: str = "single") -> float:
-    """Gold: scaled ingredient counts × shop price + scaled salt grains × ``AssumedGoldPerGrain``."""
+def recipe_preset_gold_total(recipe: Recipe, *, salt_price_source: str = "preset", production_scale: str = "single") -> float:
+    """Gold: scaled ingredient counts × shop price + scaled salt grains × (preset or price-mode) gold per grain."""
     gold = 0.0
     for i in range(NUMBER_OF_INGREDIENTS):
         q = scaled_per_product_unit(float(recipe.ingredient_num_list[i]), production_scale=production_scale)
         gold += q * float(Ingredients(i).price)
+    if salt_price_source == "salty_skirt":
+        sk = salty_skirt_gold_per_grain_list()
+        if sk is None:
+            sk = AssumedGoldPerGrain
+    else:
+        sk = AssumedGoldPerGrain
     for i in range(NUMBER_OF_SALTS):
         q = scaled_per_product_unit(float(recipe.salt_grain_list[i]), production_scale=production_scale)
-        gold += q * float(AssumedGoldPerGrain[i])
+        gold += q * float(sk[i])
     return gold
 
 

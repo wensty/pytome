@@ -561,3 +561,8 @@ def ingredient_material_scalar_per_grain_from_report(report: SaltySkirtReport) -
         tup = report.per_salt_optima[salt].ingredient_units_per_target_unit
         scalars.append(float(sum(tup)) if tup else 0.0)
     return scalars
+
+
+def gold_per_grain_from_report(report: SaltySkirtReport) -> list[float]:
+    """Gold per produced grain from a price-mode report (LP mix ``ingredient_cost_per_unit``)."""
+    return [float(report.per_salt_optima[salt].ingredient_cost_per_unit) for salt in Salts]
