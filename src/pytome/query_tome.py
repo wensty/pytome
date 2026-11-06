@@ -5,6 +5,7 @@ from enum import IntEnum
 from pathlib import Path
 from typing import TypeVar
 
+from ._sqlite import database_connection
 from .common import DB_DATA_DIR
 from .effects import Effects, PotionBases
 from .ingredients import Ingredients, Salts
@@ -29,7 +30,7 @@ from .requirements import (
 
 
 def run_query(db_path: str, query: str) -> None:
-    with sqlite3.connect(db_path) as conn:
+    with database_connection(db_path) as conn:
         conn.row_factory = sqlite3.Row
         cursor = conn.execute(query)
         rows = cursor.fetchall()
@@ -258,9 +259,9 @@ def run_filters(
                     break
             if range_failed:
                 continue
-        if ingredients_required and not AddOneIngredient(ingredients_required[0]).is_satisfied(recipe):
+        if any(not AddOneIngredient(item).is_satisfied(recipe) for item in ingredients_required):
             continue
-        if ingredients_forbidden and not ExcludeIngredient(ingredients_forbidden[0]).is_satisfied(recipe):
+        if any(not ExcludeIngredient(item).is_satisfied(recipe) for item in ingredients_forbidden):
             continue
         if half_ingredient is not None and not AddHalfIngredient(half_ingredient).is_satisfied(recipe):
             continue

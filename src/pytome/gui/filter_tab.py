@@ -173,9 +173,9 @@ def filter_recipes(
         if require_zero_unspecified_salts:
             if any(recipe.salt_grain_list[salt] != 0 and salt not in salt_ranges for salt in Salts):
                 continue
-        if ingredients_required and not AddOneIngredient(ingredients_required[0]).is_satisfied(recipe):
+        if any(not AddOneIngredient(item).is_satisfied(recipe) for item in ingredients_required):
             continue
-        if ingredients_forbidden and not ExcludeIngredient(ingredients_forbidden[0]).is_satisfied(recipe):
+        if any(not ExcludeIngredient(item).is_satisfied(recipe) for item in ingredients_forbidden):
             continue
         if half_ingredient is not None and not AddHalfIngredient(half_ingredient).is_satisfied(recipe):
             continue
@@ -262,25 +262,30 @@ class _LegendaryDropdownDelegate(QtWidgets.QStyledItemDelegate):
             painter.fillRect(option.rect, option.palette.color(QtGui.QPalette.ColorRole.AlternateBase))
         else:
             painter.fillRect(option.rect, option.palette.color(QtGui.QPalette.ColorRole.Base))
-        painter.restore()
         icon = index.data(_LEGENDARY_DROPDOWN_ICON_ROLE)
         if icon is None or not isinstance(icon, QtGui.QIcon):
+            painter.restore()
             return
-        size = icon.actualSize(QtCore.QSize(9999, 9999))
+        painter.setClipRect(option.rect, QtCore.Qt.ClipOperation.IntersectClip)
+        size = icon.actualSize(option.rect.adjusted(3, 3, -3, -3).size())
         if size.isEmpty():
+            painter.restore()
             return
         pixmap = icon.pixmap(size)
         if pixmap.isNull():
+            painter.restore()
             return
-        x = option.rect.x() + (option.rect.width() - pixmap.width()) // 2
-        y = option.rect.y() + (option.rect.height() - pixmap.height()) // 2
+        logical_size = pixmap.deviceIndependentSize()
+        x = option.rect.x() + int((option.rect.width() - logical_size.width()) / 2)
+        y = option.rect.y() + int((option.rect.height() - logical_size.height()) / 2)
         painter.drawPixmap(x, y, pixmap)
+        painter.restore()
 
     def sizeHint(self, option: QtWidgets.QStyleOptionViewItem, index: QtCore.QModelIndex) -> QtCore.QSize:
         hint = index.data(QtCore.Qt.ItemDataRole.SizeHintRole)
         if isinstance(hint, QtCore.QSize):
             return hint
-        return super().sizeHint(option, index)
+        return QtCore.QSize(120, max(32, self._dropdown_px + 6))
 
 
 class _LegendaryPresetCombo(QtWidgets.QComboBox):
@@ -1845,6 +1850,9 @@ class FilterTab(QtWidgets.QWidget):
         # Display icon (closed combo): combined height follows text; dropdown: delegate draws at separate size
         inline_px = self._inline_icon_px()
         dropdown_px = max(12, min(96, int(getattr(self.app, "legendary_dropdown_icon_px", 54))))
+        signature = (dropdown_mode, inline_px, dropdown_px)
+        if getattr(self, "_potion_select_signature", None) == signature:
+            return
         current_key = self.potion_select.currentData(QtCore.Qt.ItemDataRole.UserRole)
         self.potion_select.clear()
         max_display_width = 0
@@ -1867,12 +1875,15 @@ class FilterTab(QtWidgets.QWidget):
                 self.potion_select.setItemData(row, dropdown_icon, _LEGENDARY_DROPDOWN_ICON_ROLE)
                 for sz in dropdown_icon.availableSizes():
                     max_dropdown_width = max(max_dropdown_width, sz.width())
-            if dropdown_mode == "matrix_large":
-                row_height = max(32, dropdown_px + 6)
-                self.potion_select.setItemData(row, QtCore.QSize(max(120, max_dropdown_width), row_height), QtCore.Qt.ItemDataRole.SizeHintRole)
+            row_height = max(32, dropdown_px + 6)
+            self.potion_select.setItemData(row, QtCore.QSize(max(120, max_dropdown_width + 6), row_height), QtCore.Qt.ItemDataRole.SizeHintRole)
         max_display_width = max(max_display_width, (inline_px + 2) * 8)
         self.potion_select.setIconSize(QtCore.QSize(max_display_width, inline_px))
+        old_delegate = self.potion_select_view.itemDelegate()
         self.potion_select_view.setItemDelegate(_LegendaryDropdownDelegate(dropdown_px, parent=self.potion_select_view))
+        if old_delegate is not None:
+            old_delegate.deleteLater()
+        self.potion_select_view.doItemsLayout()
         self.potion_select_view.setMinimumWidth(max(420 if dropdown_mode == "matrix_large" else 300, max_dropdown_width + 120))
         text_h = self.potion_select.fontMetrics().height()
         self.potion_select.setMinimumHeight(max(text_h + 8, inline_px + 10))
@@ -1880,6 +1891,7 @@ class FilterTab(QtWidgets.QWidget):
             idx = self.potion_select.findData(current_key, QtCore.Qt.ItemDataRole.UserRole)
             if idx >= 0:
                 self.potion_select.setCurrentIndex(idx)
+        self._potion_select_signature = signature
 
     def apply_options(self) -> None:
         self._apply_query_text_style()

@@ -36,7 +36,7 @@ from ..recipes import (
     Recipe,
 )
 from .icons import IconCache
-from .shared import _format_recipe
+from .shared import _format_count, _format_recipe
 
 
 @dataclass
@@ -79,7 +79,7 @@ def _clockwise_angle_rank(base: PotionBases, effect: Effects) -> float:
 def _infer_dull_lowlander_recipes(recipes: list[Recipe]) -> dict[tuple[PotionBases, Effects, Ingredients], Recipe]:
     # Single-pass selection over filtered candidates:
     # key=(base, effect, ingredient) -> (recipe, effect_tier, effect_count, ingredient_amount)
-    selected: dict[tuple[PotionBases, Effects, Ingredients], tuple[Recipe, int, int, int]] = {}
+    selected: dict[tuple[PotionBases, Effects, Ingredients], tuple[Recipe, int, int, float]] = {}
     for recipe in recipes:
         if recipe.base not in (PotionBases.Water, PotionBases.Oil, PotionBases.Wine):
             continue
@@ -92,7 +92,7 @@ def _infer_dull_lowlander_recipes(recipes: list[Recipe]) -> dict[tuple[PotionBas
         for idx, amount in enumerate(recipe.ingredient_num_list):
             if amount > 0:
                 ingredient_idx = idx
-                ingredient_amount = int(amount)
+                ingredient_amount = amount
                 ingredient_count += 1
                 if ingredient_count > 1:
                     break
@@ -139,11 +139,11 @@ def _build_cells_from_db(
                 recipe = recipe_by_cell.get(key)
                 value_text = ""
                 if recipe is not None:
-                    amount = int(recipe.ingredient_num_list[int(ingredient)])
+                    amount = _format_count(recipe.ingredient_num_list[int(ingredient)])
                     tier = int(recipe.effect_tier_list[int(effect)])
                     best_tier = int(effect.dull_reachable_tier(base))
                     if tier == best_tier:
-                        value_text = str(amount)
+                        value_text = amount
                     else:
                         value_text = f"{amount}{'*' * max(0, min(3, tier))}"
                 records = comments_by_cell.get(key, [])
@@ -343,6 +343,14 @@ class DullLowlanderTab(QtWidgets.QWidget):
     def _cache_path(self) -> Path:
         return Path(self.app.db_path).parent / "dull_lowlander_cache.pkl.gz"
 
+    def _db_signature(self):
+        path = Path(self.app.db_path)
+        try:
+            stat = path.stat()
+        except OSError:
+            return None
+        return (str(path.resolve()), stat.st_mtime_ns, stat.st_size)
+
     def _load_cache(self) -> bool:
         path = self._cache_path()
         if not path.exists():
@@ -351,6 +359,12 @@ class DullLowlanderTab(QtWidgets.QWidget):
             with gzip.open(path, "rb") as f:
                 payload = pickle.load(f)
         except Exception:
+            return False
+        if not isinstance(payload, dict) or payload.get("schema") != 2:
+            return False
+        if self._db_signature() is None or payload.get("db_signature") != self._db_signature():
+            return False
+        if not all(isinstance(payload.get(key), dict) for key in ("cells", "comments_by_hash", "links_by_hash")):
             return False
         self._cells = payload.get("cells", {})
         self._comments_by_hash = payload.get("comments_by_hash", {})
@@ -362,6 +376,8 @@ class DullLowlanderTab(QtWidgets.QWidget):
 
     def _save_cache(self) -> None:
         payload = {
+            "schema": 2,
+            "db_signature": self._db_signature(),
             "cells": self._cells,
             "comments_by_hash": self._comments_by_hash,
             "links_by_hash": self._links_by_hash,

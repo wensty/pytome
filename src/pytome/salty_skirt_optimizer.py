@@ -22,8 +22,7 @@ from .recipes import Potion, Recipe
 OBJECTIVE_MATERIALS = "materials"
 OBJECTIVE_PRICE = "price"
 VALID_OBJECTIVES = frozenset({OBJECTIVE_MATERIALS, OBJECTIVE_PRICE})
-CACHE_SCHEMA = 4
-LEGACY_CACHE_SCHEMA = 3
+CACHE_SCHEMA = 5
 
 
 @dataclass(frozen=True)
@@ -91,8 +90,8 @@ def weighted_ingredient_total(amounts: Iterable[float], weights: tuple[float, ..
     return float(sum(float(amount) * float(weight) for amount, weight in zip(amounts, weights)))
 
 
-def _sum_salts(recipe: Recipe) -> int:
-    return sum(int(v) for v in recipe.salt_grain_list)
+def _sum_salts(recipe: Recipe) -> float:
+    return sum(recipe.salt_grain_list)
 
 
 def _build_requirement_pool() -> dict[Salts, list[LegendaryComponent]]:
@@ -114,7 +113,7 @@ def _recipe_satisfies_requirement(recipe: Recipe, potion_signature: tuple[int, .
     return True
 
 
-def _ceil_batch_cost(total_cost: int) -> int:
+def _ceil_batch_cost(total_cost: float) -> int:
     return ceil(float(total_cost) * BATCH_PRODUCTION_RATE * BATCH_PRODUCTION_COST_RATE)
 
 
@@ -125,10 +124,10 @@ def _produced_units(salt: Salts) -> int:
 def _is_dominated(lhs: Recipe, rhs: Recipe) -> bool:
     # lhs dominated by rhs if rhs is componentwise <= lhs
     # on both ingredient and salt vectors, with at least one strict.
-    lhs_ing = tuple(int(v) for v in lhs.ingredient_num_list)
-    rhs_ing = tuple(int(v) for v in rhs.ingredient_num_list)
-    lhs_salt = tuple(int(v) for v in lhs.salt_grain_list)
-    rhs_salt = tuple(int(v) for v in rhs.salt_grain_list)
+    lhs_ing = lhs.ingredient_num_list
+    rhs_ing = rhs.ingredient_num_list
+    lhs_salt = lhs.salt_grain_list
+    rhs_salt = rhs.salt_grain_list
     leq_ing = all(rhs_value <= lhs_value for lhs_value, rhs_value in zip(lhs_ing, rhs_ing))
     leq_salt = all(rhs_value <= lhs_value for lhs_value, rhs_value in zip(lhs_salt, rhs_salt))
     if not (leq_ing and leq_salt):
@@ -179,9 +178,9 @@ def _build_order_vector(
     for choice in choices:
         recipe = choice.recipe
         for idx, amount in enumerate(recipe.ingredient_num_list):
-            ingredient_consumption[idx] += int(amount)
+            ingredient_consumption[idx] += amount
         for idx, amount in enumerate(recipe.salt_grain_list):
-            salt_consumption[idx] += int(amount)
+            salt_consumption[idx] += amount
     rounded_ingredients = tuple(_ceil_batch_cost(value) for value in ingredient_consumption)
     rounded_salts = tuple(_ceil_batch_cost(value) for value in salt_consumption)
     return SaltOrderVector(
@@ -344,12 +343,7 @@ def _load_cached_report(
         if not isinstance(payload, dict):
             return None
         schema = payload.get("schema")
-        if schema == CACHE_SCHEMA:
-            if payload.get("objective") != mode:
-                return None
-        elif schema == LEGACY_CACHE_SCHEMA and mode == OBJECTIVE_MATERIALS:
-            pass
-        else:
+        if schema != CACHE_SCHEMA or payload.get("objective") != mode:
             return None
         if payload.get("db_mtime_ns") != db_path.stat().st_mtime_ns:
             return None
@@ -428,6 +422,14 @@ def build_salt_order_vectors(db_path: Path, objective: str = OBJECTIVE_MATERIALS
     candidate_pool = _build_candidate_pool(recipes, requirement_pool)
     weights = ingredient_objective_weights(objective)
 
+    return _initial_order_vectors(candidate_pool, requirement_pool, weights)
+
+
+def _initial_order_vectors(
+    candidate_pool: dict[tuple[Salts, int], tuple[tuple[int, ...], list[Recipe]]],
+    requirement_pool: dict[Salts, list[LegendaryComponent]],
+    weights: tuple[float, ...],
+) -> dict[Salts, SaltOrderVector]:
     vectors: dict[Salts, SaltOrderVector] = {}
     for salt, requirements in requirement_pool.items():
         choices: list[OrderRecipeChoice] = []
@@ -513,7 +515,6 @@ def build_salty_skirt_report(
 ) -> SaltySkirtReport:
     mode = normalize_objective(objective)
     weights = ingredient_objective_weights(mode)
-    recipes = [recipe for recipe in load_recipes(db_path=db_path) if not bool(recipe.hidden)]
     requirement_pool = _build_requirement_pool()
     requirement_sig = _requirements_signature(requirement_pool)
     if not force_refresh:
@@ -525,8 +526,9 @@ def build_salty_skirt_report(
         )
         if cached is not None:
             return cached
+    recipes = [recipe for recipe in load_recipes(db_path=db_path) if not bool(recipe.hidden)]
     candidate_pool = _build_candidate_pool(recipes, requirement_pool)
-    initial_vectors = build_salt_order_vectors(db_path=db_path, objective=mode)
+    initial_vectors = _initial_order_vectors(candidate_pool, requirement_pool, weights)
     initial_prices = _initial_salt_prices(initial_vectors)
     vectors, eq_prices, iteration_count = _iterative_joint_vectors(
         candidate_pool,

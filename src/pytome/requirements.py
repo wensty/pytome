@@ -122,7 +122,8 @@ class AddHalfIngredient(Requirements):
         self.required_ingredient = required_ingredient
 
     def is_satisfied(self, recipe: Recipe) -> bool:
-        return recipe.ingredient_num_list[self.required_ingredient] >= 0.5 * sum(recipe.ingredient_num_list)
+        amount = recipe.ingredient_num_list[self.required_ingredient]
+        return amount > 0 and amount >= 0.5 * sum(recipe.ingredient_num_list)
 
     @property
     def mult(self) -> float:

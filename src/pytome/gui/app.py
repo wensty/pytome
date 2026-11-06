@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-from PyQt6 import QtWidgets
+from PyQt6 import QtCore, QtGui, QtWidgets
 
 from pytome.salty_skirt_optimizer import SaltySkirtReport
 
@@ -66,6 +66,11 @@ class TomeApp(QtWidgets.QMainWindow):
         # Cost / material metrics for Query sort + icon view columns: "single" | "batch"
         self.recipe_production_scale = "single"
         self._option_listeners: list[object] = []
+        self._option_listener_states: dict[object, str] = {}
+        self._options_update_timer = QtCore.QTimer(self)
+        self._options_update_timer.setSingleShot(True)
+        self._options_update_timer.setInterval(150)
+        self._options_update_timer.timeout.connect(self._flush_options_update)
         self._load_options_from_file()
 
         tabs = QtWidgets.QTabWidget()
@@ -89,10 +94,46 @@ class TomeApp(QtWidgets.QMainWindow):
         self._notify_option_listeners()
 
     def _notify_option_listeners(self) -> None:
+        selector_keys = (
+            "query_main_text_pt", "selector_dropdown_mode",
+            "selector_icon_sizes", "selector_text_sizes",
+        )
+        dependencies = {
+            FilterTab: selector_keys + ("legendary_dropdown_icon_px", "query_result_sort"),
+            ProfitTab: selector_keys,
+            CustomerTab: selector_keys,
+            CompatibilityTab: ("compatibility_matrix_cell_px",),
+            DullLowlanderTab: ("query_main_text_pt", "dull_lowlander_icon_px"),
+            SaltySkirtTab: (
+                "query_main_text_pt", "salty_skirt_header_height_px",
+                "salty_skirt_row_height_px", "salty_skirt_divider_height_px",
+                "salty_skirt_objective",
+            ),
+        }
         for listener in self._option_listeners:
+            keys = dependencies.get(type(listener))
+            if keys is not None:
+                state = json.dumps([self.db_path, *[getattr(self, key) for key in keys]], sort_keys=True)
+                if self._option_listener_states.get(listener) == state:
+                    continue
+                self._option_listener_states[listener] = state
             apply_options = getattr(listener, "apply_options", None)
             if callable(apply_options):
                 apply_options()
+
+    def _queue_options_update(self) -> None:
+        # Keep model values current; coalesce disk writes and expensive widget rebuilds.
+        self._options_update_timer.start()
+
+    def _flush_options_update(self) -> None:
+        self._options_update_timer.stop()
+        self._save_options_to_file()
+        self._notify_option_listeners()
+
+    def closeEvent(self, event: QtGui.QCloseEvent) -> None:
+        if self._options_update_timer.isActive():
+            self._flush_options_update()
+        super().closeEvent(event)
 
     def _options_file_path(self) -> Path:
         return Path(self.db_path).parent / "pytome_options.json"
@@ -103,7 +144,9 @@ class TomeApp(QtWidgets.QMainWindow):
             return
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError):
+            return
+        if not isinstance(payload, dict):
             return
         mode = str(payload.get("selector_dropdown_mode", "")).strip()
         if mode in {"matrix_large", "list_small"}:
@@ -146,7 +189,10 @@ class TomeApp(QtWidgets.QMainWindow):
             if isinstance(value, int):
                 return value
             if isinstance(value, float):
-                return int(value)
+                try:
+                    return int(value)
+                except (ValueError, OverflowError):
+                    return fallback
             if isinstance(value, str):
                 raw = value.strip()
                 if not raw:
@@ -222,102 +268,85 @@ class TomeApp(QtWidgets.QMainWindow):
         if mode not in {"matrix_large", "list_small"}:
             return
         self.selector_dropdown_mode = mode
-        self._save_options_to_file()
-        self._notify_option_listeners()
+        self._queue_options_update()
 
     def set_selector_icon_size(self, folder: str, value: int) -> None:
         if folder not in self.selector_icon_sizes:
             return
         self.selector_icon_sizes[folder] = max(12, min(96, int(value)))
-        self._save_options_to_file()
-        self._notify_option_listeners()
+        self._queue_options_update()
 
     def set_selector_text_size(self, folder: str, value: int) -> None:
         if folder not in self.selector_text_sizes:
             return
         self.selector_text_sizes[folder] = max(1, min(24, int(value)))
-        self._save_options_to_file()
-        self._notify_option_listeners()
+        self._queue_options_update()
 
     def save_current_as_defaults(self) -> None:
         self.selector_default_dropdown_mode = self.selector_dropdown_mode
         self.selector_default_icon_sizes = dict(self.selector_icon_sizes)
         self.selector_default_text_sizes = dict(self.selector_text_sizes)
-        self._save_options_to_file()
-        self._notify_option_listeners()
+        self._queue_options_update()
 
     def restore_default_selector_config(self) -> None:
         self.selector_dropdown_mode = self.selector_default_dropdown_mode
         self.selector_icon_sizes = dict(self.selector_default_icon_sizes)
         self.selector_text_sizes = dict(self.selector_default_text_sizes)
-        self._save_options_to_file()
-        self._notify_option_listeners()
+        self._queue_options_update()
 
     def set_query_main_text_pt(self, value: int) -> None:
         self.query_main_text_pt = max(8, min(24, int(value)))
-        self._save_options_to_file()
-        self._notify_option_listeners()
+        self._queue_options_update()
 
     def set_query_inline_icon_px(self, value: int) -> None:
         self.query_inline_icon_px = max(12, min(96, int(value)))
-        self._save_options_to_file()
-        self._notify_option_listeners()
+        self._queue_options_update()
 
     def set_legendary_dropdown_icon_px(self, value: int) -> None:
         self.legendary_dropdown_icon_px = max(12, min(96, int(value)))
-        self._save_options_to_file()
-        self._notify_option_listeners()
+        self._queue_options_update()
 
     def set_query_icon_view_icon_px(self, value: int) -> None:
         self.query_icon_view_icon_px = max(12, min(96, int(value)))
-        self._save_options_to_file()
-        self._notify_option_listeners()
+        self._queue_options_update()
 
     def set_query_icon_page_size(self, value: int) -> None:
         self.query_icon_page_size = max(1, min(200, int(value)))
-        self._save_options_to_file()
-        self._notify_option_listeners()
+        self._queue_options_update()
 
     def set_compatibility_matrix_cell_px(self, value: int) -> None:
         self.compatibility_matrix_cell_px = max(16, min(96, int(value)))
-        self._save_options_to_file()
-        self._notify_option_listeners()
+        self._queue_options_update()
 
     def set_dull_lowlander_icon_px(self, value: int) -> None:
         self.dull_lowlander_icon_px = max(16, min(96, int(value)))
-        self._save_options_to_file()
-        self._notify_option_listeners()
+        self._queue_options_update()
 
     def set_salty_skirt_header_height_px(self, value: int) -> None:
         self.salty_skirt_header_height_px = max(36, min(96, int(value)))
-        self._save_options_to_file()
-        self._notify_option_listeners()
+        self._queue_options_update()
 
     def set_salty_skirt_row_height_px(self, value: int) -> None:
         self.salty_skirt_row_height_px = max(24, min(72, int(value)))
-        self._save_options_to_file()
-        self._notify_option_listeners()
+        self._queue_options_update()
 
     def set_salty_skirt_divider_height_px(self, value: int) -> None:
         self.salty_skirt_divider_height_px = max(20, min(56, int(value)))
-        self._save_options_to_file()
-        self._notify_option_listeners()
+        self._queue_options_update()
 
     def set_salt_material_source(self, value: str) -> None:
         if value not in {"preset", "salty_skirt"}:
             return
         self.salt_material_source = value
         self._sync_salty_skirt_material_scalars()
-        self._save_options_to_file()
-        self._notify_option_listeners()
+        self._queue_options_update()
 
     def set_salt_price_source(self, value: str) -> None:
         if value not in {"preset", "salty_skirt"}:
             return
         self.salt_price_source = value
         self._sync_salty_skirt_gold_per_grain()
-        self._save_options_to_file()
-        self._notify_option_listeners()
+        self._queue_options_update()
 
     def set_query_result_sort(self, value: str) -> None:
         if value not in {"none", "price", "materials"}:
@@ -329,8 +358,7 @@ class TomeApp(QtWidgets.QMainWindow):
         if value not in {"single", "batch"}:
             return
         self.recipe_production_scale = value
-        self._save_options_to_file()
-        self._notify_option_listeners()
+        self._queue_options_update()
 
     def set_salty_skirt_objective(self, value: str) -> None:
         if value not in {"materials", "price"}:
@@ -380,6 +408,8 @@ class TomeApp(QtWidgets.QMainWindow):
         value = value.strip()
         if not value:
             return
+        if self._options_update_timer.isActive():
+            self._flush_options_update()
         self.db_path = value
         self.salty_skirt_report = None
         self.salty_skirt_reports = {}

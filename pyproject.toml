@@ -14,6 +14,17 @@ dependencies = [
     "PyQt6",
 ]
 
+[project.optional-dependencies]
+test = ["coverage[toml]>=7.6,<8"]
+
+[tool.coverage.run]
+source = ["pytome"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
+
 [tool.setuptools.packages.find]
 where = ["src"]
 

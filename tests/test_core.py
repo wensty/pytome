@@ -1,0 +1,149 @@
+import unittest
+from unittest.mock import patch
+
+from _support import recipe
+from pytome.effects import Compatibility, Effects, PotionBases
+from pytome.ingredients import Ingredients, Salts, set_salty_skirt_gold_per_grain, set_salty_skirt_material_scalar_per_grain
+from pytome.profit import Difficulty, ProfitStat, calculate_profit
+from pytome import requirements as req
+from pytome.recipe_metrics import recipe_material_unit_total, recipe_preset_gold_total, scaled_per_product_unit
+from pytome.recipe_database import get_recipe_hash
+from pytome.legendary import LegendarySubstance, get_legendary_salt_components
+from pytome import single_effect
+
+
+class RecipeTests(unittest.TestCase):
+    def test_recipe_equality_and_stable_hash(self):
+        a = recipe(ingredients={"Lifeleaf": 1}, salts={"Moon": 2})
+        b = recipe(ingredients={"Lifeleaf": 1.0}, salts={"Moon": 2.0})
+        self.assertEqual(a, b)
+        self.assertEqual(hash(a), hash(b))
+        self.assertEqual(get_recipe_hash(a), get_recipe_hash(b))
+        self.assertNotEqual(get_recipe_hash(a), get_recipe_hash(recipe(hidden=True)))
+
+    def test_valid_and_exact_tiers(self):
+        for tiers, valid, exact in [
+            ({"Healing": 3}, True, True),
+            ({"Healing": 3, "Fire": 3}, True, False),
+            ({"Healing": 4}, False, False),
+            ({"Healing": -1}, False, False),
+        ]:
+            with self.subTest(tiers=tiers):
+                r = recipe(effects=tiers)
+                self.assertEqual(r.is_valid, valid)
+                self.assertEqual(r.is_exact_recipe, exact)
+
+    def test_base_price_tier_multipliers(self):
+        for tier, multiplier in [(0, 0), (1, 0.4), (2, 0.7), (3, 1)]:
+            with self.subTest(tier=tier):
+                self.assertAlmostEqual(recipe(effects={"Healing": tier}).base_price(), Effects.Healing.base_price * multiplier)
+
+    def test_incompatible_effects_cancel_price_and_acceptance(self):
+        effect, other = next((a, b) for a in Effects for b in Effects if a != b and Compatibility[a][b] == 0)
+        r = recipe(effects={effect.name: 3, other.name: 2})
+        self.assertAlmostEqual(r.base_price([effect]), effect.base_price * 0.4)
+        self.assertTrue(req.Accepted([effect], exact=True).is_satisfied(r))
+        r = recipe(effects={effect.name: 2, other.name: 3})
+        self.assertEqual(r.base_price([effect]), 0)
+        self.assertFalse(req.Accepted([effect], exact=True).is_satisfied(r))
+
+    def test_legendary_components_preserve_parent_order_and_duplicates(self):
+        parent = LegendarySubstance("parent", single_effect.Healing)
+        child = LegendarySubstance("child", single_effect.Fire, single_effect.Fire, required_substance=parent)
+        parts = child.get_legendary_components()
+        self.assertEqual([p.group for p in parts], ["parent", "child", "child"])
+        self.assertEqual(len(get_legendary_salt_components()), 5)
+        for components in get_legendary_salt_components().values():
+            self.assertTrue(components)
+            self.assertTrue(all(sum(c.potion) <= 5 for c in components))
+
+
+class RequirementTests(unittest.TestCase):
+    def test_acceptance_weak_strong_and_exact_mode(self):
+        for cls, weak, strong in [(req.Accepted, True, True), (req.WeakRecipe, True, True), (req.StrongRecipe, False, True)]:
+            with self.subTest(requirement=cls.__name__):
+                self.assertEqual(cls([Effects.Healing]).is_satisfied(recipe(effects={"Healing": 1})), weak)
+                self.assertEqual(cls([Effects.Healing]).is_satisfied(recipe()), strong)
+                self.assertFalse(cls([]).is_satisfied(recipe()))
+        self.assertFalse(req.WeakRecipe([Effects.Healing], exact=True).is_satisfied(recipe()))
+        self.assertFalse(req.Accepted([Effects.Healing], exact=True).is_satisfied(recipe(effects={"Healing": 3, "Fire": 3})))
+
+    def test_ingredient_and_salt_requirements(self):
+        r = recipe(ingredients={"Lifeleaf": 1, "Firebell": 1})
+        self.assertTrue(req.DullRecipe().is_satisfied(r))
+        self.assertFalse(req.DullRecipe().is_satisfied(recipe(salts={"Moon": 1})))
+        self.assertTrue(req.LowlanderRecipe(2).is_satisfied(r))
+        self.assertFalse(req.LowlanderRecipe(1).is_satisfied(r))
+        self.assertTrue(req.AddOneIngredient(Ingredients.Lifeleaf).is_satisfied(r))
+        self.assertTrue(req.AddHalfIngredient(Ingredients.Lifeleaf).is_satisfied(r))
+        self.assertFalse(req.AddHalfIngredient(Ingredients.Lifeleaf).is_satisfied(recipe(ingredients={"Lifeleaf": 1, "Firebell": 2})))
+        self.assertTrue(req.ExcludeIngredient(Ingredients.Windbloom).is_satisfied(r))
+
+    def test_half_ingredient_requires_some_ingredient(self):
+        self.assertFalse(req.AddHalfIngredient(Ingredients.Lifeleaf).is_satisfied(recipe(ingredients={})))
+
+    def test_base_requirements_reject_unknown(self):
+        self.assertTrue(req.IsCertainBase(PotionBases.Water).is_satisfied(recipe()))
+        self.assertTrue(req.IsNotCertainBase(PotionBases.Oil).is_satisfied(recipe()))
+        self.assertFalse(req.IsNotCertainBase(PotionBases.Oil).is_satisfied(recipe(base=PotionBases.Unknown)))
+
+    def test_extra_effect_multiplier_resets_for_next_recipe(self):
+        a, b = next((a, b) for a in Effects for b in Effects if a != b and Compatibility[a][b] == 1)
+        requirement = req.ExtraEffects([a], exact=True)
+        self.assertTrue(requirement.is_satisfied(recipe(effects={a.name: 3, b.name: 1})))
+        self.assertEqual(requirement.mult, 1.25)
+        self.assertFalse(requirement.is_satisfied(recipe(effects={})))
+        self.assertEqual(requirement.mult, 1)
+
+
+class ProfitTests(unittest.TestCase):
+    def test_customer_and_merchant_prices(self):
+        r = recipe()
+        stats = ProfitStat(difficulty=Difficulty.Classic)
+        self.assertAlmostEqual(calculate_profit(r, stats), Effects.Healing.base_price * 0.05)
+        self.assertAlmostEqual(calculate_profit(r, stats, required_effects=[Effects.Healing]), Effects.Healing.base_price * 0.25)
+        self.assertAlmostEqual(
+            calculate_profit(r, stats, required_effects=[Effects.Healing], requests=[req.DullRecipe(), req.LowlanderRecipe(1)]),
+            Effects.Healing.base_price * 0.25 * 1.5 * 3,
+        )
+
+    def test_request_limits(self):
+        with self.assertRaises(ValueError):
+            calculate_profit(recipe(), ProfitStat(), requests=[])
+        with self.assertRaises(ValueError):
+            calculate_profit(recipe(), ProfitStat(), required_effects=[Effects.Healing], requests=[req.DullRecipe()] * 5)
+
+    def test_difficulty_and_popularity_boundaries(self):
+        for difficulty, expected in [(Difficulty.Explorer, 0.5), (Difficulty.Classic, 0.25), (Difficulty.Grandmaster, 0.1), (Difficulty.Suffering, 0.025)]:
+            self.assertAlmostEqual(ProfitStat(difficulty).mult_customers, expected)
+        self.assertAlmostEqual(ProfitStat(popularity=15)._mult_popularity, 1.6)
+        self.assertAlmostEqual(ProfitStat(popularity=16)._mult_popularity, 1.61)
+        self.assertTrue(ProfitStat.fully_talented_stat().is_valid)
+
+
+class MetricTests(unittest.TestCase):
+    def tearDown(self):
+
+        set_salty_skirt_gold_per_grain(None)
+        set_salty_skirt_material_scalar_per_grain(None)
+
+    def test_batch_rounds_each_material_before_dividing(self):
+        for count, expected in [(0, 0), (1, 0.6), (2, 1), (0.5, 0.4)]:
+            self.assertAlmostEqual(scaled_per_product_unit(count, production_scale="batch"), expected)
+        r = recipe(ingredients={"Lifeleaf": 1, "Firebell": 1})
+        self.assertAlmostEqual(recipe_material_unit_total(r, salt_material_source="preset", production_scale="batch"), 1.2)
+
+    def test_costs_use_presets_and_solver_values(self):
+        r = recipe(ingredients={"Lifeleaf": 2}, salts={"Moon": 10})
+        self.assertAlmostEqual(recipe_preset_gold_total(r), 2 * Ingredients.Lifeleaf.price + 10 * Salts.Moon.gold_per_grain)
+        self.assertAlmostEqual(recipe_material_unit_total(r, salt_material_source="preset"), 2 + 10 * Salts.Moon.ingredient_per_grain())
+        set_salty_skirt_gold_per_grain([1, 2, 3, 4, 5])
+        set_salty_skirt_material_scalar_per_grain([0.1, 0.2, 0.3, 0.4, 0.5])
+        self.assertAlmostEqual(recipe_preset_gold_total(r, salt_price_source="salty_skirt"), 2 * Ingredients.Lifeleaf.price + 20)
+        self.assertAlmostEqual(recipe_material_unit_total(r, salt_material_source="salty_skirt"), 4)
+
+    def test_missing_solver_values_fall_back_to_presets(self):
+        r = recipe(salts={"Moon": 10})
+        self.assertEqual(recipe_preset_gold_total(r), recipe_preset_gold_total(r, salt_price_source="salty_skirt"))
+        with self.assertRaises(ValueError):
+            set_salty_skirt_gold_per_grain([1])

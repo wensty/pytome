@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from ._sqlite import database_connection
 from .common import DB_DATA_DIR
 from .effects import NUMBER_OF_EFFECTS, Effects, PotionBases
 from .ingredients import NUMBER_OF_INGREDIENTS, NUMBER_OF_SALTS, Ingredients
@@ -325,7 +326,7 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
 
 def initialize_database(db_path: pathlib.Path = DEFAULT_DB_PATH) -> None:
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(db_path) as conn:
+    with database_connection(db_path) as conn:
         _ensure_schema(conn)
 
 
@@ -334,11 +335,13 @@ def save_recipes(
     comments: Iterable[Comment] | None = None,
     links: Iterable[RecipeLink] | None = None,
     db_path: pathlib.Path = DEFAULT_DB_PATH,
+    *,
+    _connection: sqlite3.Connection | None = None,
 ) -> int:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     saved_count = 0
     recipe_id_by_hash: dict[str, int] = {}
-    with sqlite3.connect(db_path) as conn:
+    with database_connection(db_path, _connection) as conn:
         _ensure_schema(conn)
         for recipe in recipes:
             recipe_hash = _recipe_hash(recipe)
@@ -365,7 +368,8 @@ def save_recipes(
             conn.execute("DELETE FROM recipe_effects WHERE recipe_id = ?", (recipe_id,))
             conn.execute("DELETE FROM recipe_ingredients WHERE recipe_id = ?", (recipe_id,))
             conn.execute("DELETE FROM recipe_salts WHERE recipe_id = ?", (recipe_id,))
-            conn.execute("DELETE FROM recipe_links WHERE recipe_id = ?", (recipe_id,))
+            if links is not None:
+                conn.execute("DELETE FROM recipe_links WHERE recipe_id = ?", (recipe_id,))
 
             conn.executemany(
                 """
@@ -496,7 +500,7 @@ def _write_recipe_details(conn: sqlite3.Connection, recipe_id: int, recipe: Reci
 def add_recipe(recipe: Recipe, db_path: pathlib.Path = DEFAULT_DB_PATH) -> int:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     recipe_hash = _recipe_hash(recipe)
-    with sqlite3.connect(db_path) as conn:
+    with database_connection(db_path) as conn:
         _ensure_schema(conn)
         cursor = conn.execute(
             """
@@ -541,7 +545,7 @@ def _merge_recipe_metadata(conn: sqlite3.Connection, from_recipe_id: int, to_rec
 def update_recipe_by_id(recipe_id: int, recipe: Recipe, db_path: pathlib.Path = DEFAULT_DB_PATH) -> int:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     _this_recipe_hash = _recipe_hash(recipe)
-    with sqlite3.connect(db_path) as conn:
+    with database_connection(db_path) as conn:
         _ensure_schema(conn)
         current = conn.execute("SELECT recipe_hash FROM recipes WHERE id = ?", (recipe_id,)).fetchone()
         if not current:
@@ -572,7 +576,7 @@ def update_recipe_by_id(recipe_id: int, recipe: Recipe, db_path: pathlib.Path = 
 
 
 def update_recipe_by_hash(recipe_hash: str, recipe: Recipe, db_path: pathlib.Path = DEFAULT_DB_PATH) -> int:
-    with sqlite3.connect(db_path) as conn:
+    with database_connection(db_path) as conn:
         _ensure_schema(conn)
         row = conn.execute("SELECT id FROM recipes WHERE recipe_hash = ?", (recipe_hash,)).fetchone()
         if not row:
@@ -582,75 +586,57 @@ def update_recipe_by_hash(recipe_hash: str, recipe: Recipe, db_path: pathlib.Pat
 
 
 def delete_recipe_by_id(recipe_id: int, db_path: pathlib.Path = DEFAULT_DB_PATH) -> bool:
-    with sqlite3.connect(db_path) as conn:
+    with database_connection(db_path) as conn:
         _ensure_schema(conn)
         cursor = conn.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
     return cursor.rowcount > 0
 
 
 def delete_recipe_by_hash(recipe_hash: str, db_path: pathlib.Path = DEFAULT_DB_PATH) -> bool:
-    with sqlite3.connect(db_path) as conn:
+    with database_connection(db_path) as conn:
         _ensure_schema(conn)
         cursor = conn.execute("DELETE FROM recipes WHERE recipe_hash = ?", (recipe_hash,))
     return cursor.rowcount > 0
 
 
 def recipe_hash_exists(recipe_hash: str, db_path: pathlib.Path = DEFAULT_DB_PATH) -> bool:
-    with sqlite3.connect(db_path) as conn:
+    with database_connection(db_path) as conn:
         _ensure_schema(conn)
         row = conn.execute("SELECT 1 FROM recipes WHERE recipe_hash = ? LIMIT 1", (recipe_hash,)).fetchone()
     return row is not None
 
 
 def get_recipe_id_by_hash(recipe_hash: str, db_path: pathlib.Path = DEFAULT_DB_PATH) -> int | None:
-    with sqlite3.connect(db_path) as conn:
+    with database_connection(db_path) as conn:
         _ensure_schema(conn)
         row = conn.execute("SELECT id FROM recipes WHERE recipe_hash = ? LIMIT 1", (recipe_hash,)).fetchone()
     return int(row[0]) if row else None
 
 
 def load_recipes(db_path: pathlib.Path = DEFAULT_DB_PATH) -> list[Recipe]:
-    recipes: list[Recipe] = []
-    with sqlite3.connect(db_path) as conn:
-        conn.row_factory = sqlite3.Row
+    # Four data queries regardless of recipe count, instead of three per recipe.
+    with database_connection(db_path) as conn:
         _ensure_schema(conn)
-        rows = conn.execute("SELECT id, base, hidden, recipe_hash FROM recipes").fetchall()
-        for row in rows:
-            effect_tiers = [0] * NUMBER_OF_EFFECTS
-            for effect_row in conn.execute(
-                "SELECT effect_id, tier FROM recipe_effects WHERE recipe_id = ?",
-                (row["id"],),
-            ):
-                effect_tiers[int(effect_row[0])] = int(effect_row[1])
-
-            ingredient_nums = [0] * NUMBER_OF_INGREDIENTS
-            for ingredient_row in conn.execute(
-                "SELECT ingredient_id, amount FROM recipe_ingredients WHERE recipe_id = ?",
-                (row["id"],),
-            ):
-                ingredient_nums[int(ingredient_row[0])] = ingredient_row[1]
-
-            salt_grains = [0] * NUMBER_OF_SALTS
-            for salt_row in conn.execute(
-                "SELECT salt_id, grains FROM recipe_salts WHERE recipe_id = ?",
-                (row["id"],),
-            ):
-                salt_grains[int(salt_row[0])] = salt_row[1]
-
-            recipe = Recipe(
-                PotionBases(int(row["base"])),
-                Potion(effect_tiers),
-                IngredientNumList(ingredient_nums),
-                SaltGrainList(salt_grains),
-                hidden=bool(row["hidden"]),
-            )
-            recipes.append(recipe)
-    return recipes
+        rows = conn.execute("SELECT id, base, hidden FROM recipes ORDER BY id").fetchall()
+        effects = {row[0]: [0] * NUMBER_OF_EFFECTS for row in rows}
+        ingredients = {row[0]: [0] * NUMBER_OF_INGREDIENTS for row in rows}
+        salts = {row[0]: [0] * NUMBER_OF_SALTS for row in rows}
+        for recipe_id, effect_id, tier in conn.execute("SELECT recipe_id, effect_id, tier FROM recipe_effects"):
+            effects[recipe_id][int(effect_id)] = int(tier)
+        for recipe_id, ingredient_id, amount in conn.execute("SELECT recipe_id, ingredient_id, amount FROM recipe_ingredients"):
+            ingredients[recipe_id][int(ingredient_id)] = amount
+        for recipe_id, salt_id, grains in conn.execute("SELECT recipe_id, salt_id, grains FROM recipe_salts"):
+            salts[recipe_id][int(salt_id)] = grains
+        return [
+            Recipe(PotionBases(base), Potion(effects[recipe_id]), IngredientNumList(ingredients[recipe_id]),
+                   SaltGrainList(salts[recipe_id]), hidden=bool(hidden))
+            for recipe_id, base, hidden in rows
+        ]
 
 
 def load_recipe_links(db_path: pathlib.Path = DEFAULT_DB_PATH) -> dict[str, list[RecipeLinkRecord]]:
     links_by_hash: dict[str, list[RecipeLinkRecord]] = {}
-    with sqlite3.connect(db_path) as conn:
+    with database_connection(db_path) as conn:
         conn.row_factory = sqlite3.Row
         _ensure_schema(conn)
         rows = conn.execute(
@@ -678,7 +664,7 @@ def replace_recipe_links_by_hash(
     db_path: pathlib.Path = DEFAULT_DB_PATH,
 ) -> None:
     normalized = _normalize_link_records(links)
-    with sqlite3.connect(db_path) as conn:
+    with database_connection(db_path) as conn:
         _ensure_schema(conn)
         row = conn.execute("SELECT id FROM recipes WHERE recipe_hash = ?", (recipe_hash,)).fetchone()
         if not row:
@@ -702,7 +688,7 @@ def replace_recipe_links_by_hash(
 
 def load_recipe_comments(db_path: pathlib.Path = DEFAULT_DB_PATH) -> dict[str, list[RecipeCommentRecord]]:
     comments_by_hash: dict[str, list[RecipeCommentRecord]] = {}
-    with sqlite3.connect(db_path) as conn:
+    with database_connection(db_path) as conn:
         conn.row_factory = sqlite3.Row
         _ensure_schema(conn)
         rows = conn.execute(
@@ -731,7 +717,7 @@ def load_dull_lowlander_comments(
     db_path: pathlib.Path = DEFAULT_DB_PATH,
 ) -> dict[tuple[PotionBases, Effects, Ingredients], list[DullLowlanderCommentRecord]]:
     comments_by_cell: dict[tuple[PotionBases, Effects, Ingredients], list[DullLowlanderCommentRecord]] = {}
-    with sqlite3.connect(db_path) as conn:
+    with database_connection(db_path) as conn:
         conn.row_factory = sqlite3.Row
         _ensure_schema(conn)
         rows = conn.execute(
@@ -761,9 +747,11 @@ def load_dull_lowlander_comments(
 def replace_dull_lowlander_comments(
     comments: Iterable[DullLowlanderCommentRecord],
     db_path: pathlib.Path = DEFAULT_DB_PATH,
+    *,
+    _connection: sqlite3.Connection | None = None,
 ) -> None:
     normalized = _normalize_dull_lowlander_comment_records(comments)
-    with sqlite3.connect(db_path) as conn:
+    with database_connection(db_path, _connection) as conn:
         _ensure_schema(conn)
         conn.execute("DELETE FROM dull_lowlander_comments")
         for comment in normalized:
@@ -786,7 +774,7 @@ def load_dull_lowlander_statuses(
     db_path: pathlib.Path = DEFAULT_DB_PATH,
 ) -> dict[tuple[PotionBases, Effects, Ingredients], DullLowlanderStatus | None]:
     status_by_cell: dict[tuple[PotionBases, Effects, Ingredients], DullLowlanderStatus | None] = {}
-    with sqlite3.connect(db_path) as conn:
+    with database_connection(db_path) as conn:
         conn.row_factory = sqlite3.Row
         _ensure_schema(conn)
         rows = conn.execute(
@@ -809,9 +797,11 @@ def load_dull_lowlander_statuses(
 def replace_dull_lowlander_statuses(
     statuses: Iterable[DullLowlanderStatusRecord],
     db_path: pathlib.Path = DEFAULT_DB_PATH,
+    *,
+    _connection: sqlite3.Connection | None = None,
 ) -> None:
     normalized = _normalize_dull_lowlander_status_records(statuses)
-    with sqlite3.connect(db_path) as conn:
+    with database_connection(db_path, _connection) as conn:
         _ensure_schema(conn)
         conn.execute("DELETE FROM dull_lowlander_statuses")
         for item in normalized:
@@ -835,7 +825,7 @@ def replace_recipe_comments_by_hash(
     db_path: pathlib.Path = DEFAULT_DB_PATH,
 ) -> None:
     normalized = _normalize_comment_records(comments)
-    with sqlite3.connect(db_path) as conn:
+    with database_connection(db_path) as conn:
         _ensure_schema(conn)
         row = conn.execute("SELECT id FROM recipes WHERE recipe_hash = ?", (recipe_hash,)).fetchone()
         if not row:
@@ -857,9 +847,9 @@ def replace_recipe_comments_by_hash(
             )
 
 
-def clear_recipe_data(db_path: pathlib.Path = DEFAULT_DB_PATH) -> None:
+def clear_recipe_data(db_path: pathlib.Path = DEFAULT_DB_PATH, *, _connection: sqlite3.Connection | None = None) -> None:
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(db_path) as conn:
+    with database_connection(db_path, _connection) as conn:
         _ensure_schema(conn)
         # recipe_effects / recipe_ingredients / recipe_salts / recipe_links / recipe_comments
         # will be deleted through ON DELETE CASCADE.
@@ -878,38 +868,43 @@ def build_database_from_tome(
         read_tome_recipes,
     )
 
-    clear_recipe_data(db_path=db_path)
     recipes, comments, links = read_tome_recipes(tome_path=tome_path)
     recipe_comments, dull_lowlander_comments = read_tome_dull_lowlander_comments(tome_path=tome_path)
     dull_lowlander_statuses = read_tome_dull_lowlander_statuses(tome_path=tome_path)
     all_recipes = set(recipes)
     all_recipes.update(comment.target for comment in recipe_comments)
-    saved_count = save_recipes(all_recipes, comments=[*comments, *recipe_comments], links=links, db_path=db_path)
-    replace_dull_lowlander_comments(
-        comments=[
-            DullLowlanderCommentRecord(
-                base=item.target_base,
-                effect=item.target_effect,
-                ingredient=item.ingredient,
-                author=item.author,
-                text=item.text,
-            )
-            for item in dull_lowlander_comments
-        ],
-        db_path=db_path,
-    )
-    replace_dull_lowlander_statuses(
-        statuses=[
-            DullLowlanderStatusRecord(
-                base=item.target_base,
-                effect=item.target_effect,
-                ingredient=item.ingredient,
-                status=item.status,
-            )
-            for item in dull_lowlander_statuses
-        ],
-        db_path=db_path,
-    )
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with database_connection(db_path) as conn:
+        _ensure_schema(conn)
+        clear_recipe_data(db_path=db_path, _connection=conn)
+        saved_count = save_recipes(all_recipes, comments=[*comments, *recipe_comments], links=links, db_path=db_path, _connection=conn)
+        replace_dull_lowlander_comments(
+            comments=[
+                DullLowlanderCommentRecord(
+                    base=item.target_base,
+                    effect=item.target_effect,
+                    ingredient=item.ingredient,
+                    author=item.author,
+                    text=item.text,
+                )
+                for item in dull_lowlander_comments
+            ],
+            db_path=db_path,
+            _connection=conn,
+        )
+        replace_dull_lowlander_statuses(
+            statuses=[
+                DullLowlanderStatusRecord(
+                    base=item.target_base,
+                    effect=item.target_effect,
+                    ingredient=item.ingredient,
+                    status=item.status,
+                )
+                for item in dull_lowlander_statuses
+            ],
+            db_path=db_path,
+            _connection=conn,
+        )
     return saved_count
 
 

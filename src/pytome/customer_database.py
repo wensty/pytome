@@ -4,6 +4,7 @@ import pathlib
 import sqlite3
 from collections.abc import Iterable
 
+from ._sqlite import database_connection
 from .common import DB_DATA_DIR
 from .effects import Effects
 from .read_tome_customers import CustomerRequest, read_tome_customers_requests
@@ -47,7 +48,7 @@ def build_customer_database(db_path: pathlib.Path = DEFAULT_CUSTOMER_DB_PATH) ->
 def save_customer_requests(requests: Iterable[CustomerRequest], db_path: pathlib.Path = DEFAULT_CUSTOMER_DB_PATH) -> int:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     saved = 0
-    with sqlite3.connect(db_path) as conn:
+    with database_connection(db_path) as conn:
         _ensure_schema(conn)
         for request in requests:
             conn.execute(
@@ -78,14 +79,14 @@ def save_customer_requests(requests: Iterable[CustomerRequest], db_path: pathlib
                 INSERT INTO customer_request_effects (customer_id, effect_id)
                 VALUES (?, ?)
                 """,
-                ((customer_id, int(effect)) for effect in request.requested_effects),
+                ((customer_id, int(effect)) for effect in dict.fromkeys(request.requested_effects)),
             )
             saved += 1
     return saved
 
 
 def load_story_lines(db_path: pathlib.Path = DEFAULT_CUSTOMER_DB_PATH) -> list[str]:
-    with sqlite3.connect(db_path) as conn:
+    with database_connection(db_path) as conn:
         _ensure_schema(conn)
         rows = conn.execute("SELECT DISTINCT story_line FROM customer_requests").fetchall()
     story_lines = sorted({row[0] for row in rows})
@@ -100,7 +101,7 @@ def load_customer_requests(
     carma_filter: str = "any",
     story_lines: list[str] | None = None,
 ) -> list[dict]:
-    with sqlite3.connect(db_path) as conn:
+    with database_connection(db_path) as conn:
         conn.row_factory = sqlite3.Row
         _ensure_schema(conn)
 
@@ -123,7 +124,7 @@ def load_customer_requests(
             params.extend(story_lines)
 
         if effects:
-            effect_ids = [int(effect) for effect in effects]
+            effect_ids = sorted({int(effect) for effect in effects})
             placeholders = ",".join("?" for _ in effect_ids)
             clauses.append(
                 f"""
