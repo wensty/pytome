@@ -1,5 +1,6 @@
 """Export the public reference tables of Tome V3.1. No server or API credentials required."""
 
+import hashlib
 import json
 import re
 import shutil
@@ -152,7 +153,7 @@ def export():
 def build(output=SITE):
     data = export()
     output.mkdir(parents=True, exist_ok=True)
-    for name in ("index.html", "style.css", "app.js", "logic.js", "mark.svg"):
+    for name in ("style.css", "app.js", "logic.js", "mark.svg"):
         shutil.copyfile(WEB / name, output / name)
     icons = output / "icons"
     icons.mkdir(exist_ok=True)
@@ -162,6 +163,12 @@ def build(output=SITE):
             shutil.copyfile(DATA / "icons" / folder / (item["name"] + ".png"), icons / f"{prefix}{index}.png")
     payload = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     (output / "data.js").write_text("globalThis.TOME=" + payload + ";\n", encoding="utf-8")
+    # Ensure an updated translation or data file is not mixed with the previous build.
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    for name in ("style.css", "data.js", "logic.js", "app.js", "mark.svg"):
+        version = hashlib.sha256((output / name).read_bytes()).hexdigest()[:12]
+        html = html.replace(f'"{name}"', f'"{name}?v={version}"')
+    (output / "index.html").write_text(html, encoding="utf-8")
     print({k: len(v) for k, v in data.items()})
 
 
