@@ -590,7 +590,13 @@ function elements(f) {
         .map(({ o, id, values }) => {
           const main = D.elements.find((el) => el.name === o.element);
           return `<tr><th>${effect ? chip(id) : `<span class="chip">${pic(id, "i")}${o.name}</span>`}</th>
- ${effect ? `<td style="background:${main.color}">${element(main)}</td>` : ""}${values.map((v, k) => `<td title="${v}" tabindex="0" style="background:${D.elements[k].color}${(effect ? D.elements[k] === main : v > threshold) ? "cd" : "24"}"><span>${v.toFixed(4)}</span><small>${v}</small></td>`).join("")}</tr>`;
+ ${effect ? `<td style="background:${main.color}">${element(main)}</td>` : ""}${values
+   .map((v, k) => {
+     const el = D.elements[k];
+     const color = el.color + ((effect ? el === main : v > threshold) ? "cd" : "24");
+     return `<td tabindex="0" aria-label="${element(el)} ${v}" style="background:${color}"><span class="potential"><span>${v.toFixed(4)}</span><small>${v}</small></span></td>`;
+   })
+   .join("")}</tr>`;
         })
         .join(""),
       "affinity"

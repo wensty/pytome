@@ -703,13 +703,21 @@ tbody tr:hover > th {
 .matrix thead th:first-child {
   z-index: 3;
 }
-.affinity td small,
-.affinity td:is(:hover, :focus) span {
-  display: none;
+/* Both numbers size the same grid track even while one is hidden. */
+.potential {
+  display: grid;
+  place-items: center;
 }
-.affinity td:is(:hover, :focus) small {
-  display: inline;
-  color: var(--ink);
+.potential > * {
+  grid-area: 1 / 1;
+  color: inherit;
+}
+.potential small,
+.affinity td:is(:hover, :focus) .potential > span {
+  visibility: hidden;
+}
+.affinity td:is(:hover, :focus) .potential small {
+  visibility: visible;
 }
 .el {
   border: 0;

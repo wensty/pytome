@@ -10,6 +10,13 @@ python -m unittest discover -s tests -p test_web.py -v
 node --test tests/site.test.cjs
 ```
 
+To check column stability and Chinese search aliases, use an installed copy of Google Chrome with Playwright Core.
+
+```sh
+npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.66.1
+node tests/site-browser.cjs
+```
+
 Open `build/site/index.html` locally. You can also serve the folder over HTTP. The Pages workflow builds a fresh directory on GitHub, tests the data and calculator, then publishes only that directory from main. Use **Actions → Publish pyTome Pages → Run workflow** to refresh manually.
 
 | Link | Data and conventions |
