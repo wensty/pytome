@@ -70,6 +70,27 @@ class GuiOptionsTests(unittest.TestCase):
             warning.assert_not_called()
         self.assertIn("128.2500 G", tab.profit_output.text())
 
+    def test_separate_haggle_levels_and_sale_only(self):
+        tab = self.window._option_listeners[1]
+        tab.profit_difficulty.setCurrentText("Classic")
+        tab.profit_recipe_effects.setText("Healing:3")
+        tab.profit_required_effects.setText("Healing")
+        tab.profit_recipe_ingredients.setText("Healers Heather:1")
+        for field in (tab.profit_trading, tab.profit_potion_promotion, tab.profit_sold_yesterday, tab.profit_popularity):
+            field.setText("0")
+        tab.profit_sell_haggle.setCurrentIndex(3)
+        with patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            tab._calculate_profit()
+            self.assertIn("Single sale: 35 G", tab.profit_output.text())
+            self.assertNotIn("Net profit", tab.profit_output.text())
+            self.assertTrue(tab.profit_buy_haggle.isHidden())
+            tab.profit_sale_only.setChecked(False)
+            self.assertFalse(tab.profit_buy_haggle.isHidden())
+            tab.profit_buy_haggle.setCurrentIndex(5)
+            tab._calculate_profit()
+            warning.assert_not_called()
+            self.assertIn("Net profit: -5.00 G", tab.profit_output.text())
+
     def test_continuous_changes_save_and_refresh_once(self):
         with patch.object(self.window, "_save_options_to_file") as save, \
              patch.object(self.query, "apply_options", wraps=self.query.apply_options) as refresh:

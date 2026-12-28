@@ -1,4 +1,6 @@
+import json
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from _support import recipe
@@ -97,6 +99,29 @@ class RequirementTests(unittest.TestCase):
 
 
 class ProfitTests(unittest.TestCase):
+    def test_desktop_and_web_share_material_prices(self):
+        path = Path(__file__).resolve().parents[1] / "web" / "data" / "items.json"
+        items = json.loads(path.read_text(encoding="utf-8"))
+        expected = [(ingredient.ingredient_name, ingredient.price) for ingredient in Ingredients]
+        expected.extend((salt.salt_name, round(salt.gold_per_grain, 2)) for salt in Salts)
+        self.assertEqual([(item["name"], item["price"]) for item in items], expected)
+
+    def test_haggle_applies_to_unrounded_turnover_and_floored_net(self):
+        self.assertEqual([settle_deal(42.75, haggle=i) for i in range(6)], [42, 50, 54, 59, 61, 63])
+        self.assertEqual([settle_deal(0, 77.2, haggle=i) for i in range(6)], [-78, -63, -55, -48, -44, -40])
+        self.assertEqual(settle_deal(20.75, 8.875, haggle=2), 19)
+        self.assertEqual(settle_deal(3, haggle=1), 3)
+        self.assertEqual(settle_deal(10, haggle=2), 13)
+        self.assertEqual(settle_deal(10000, haggle=1), 11999)
+        with self.assertRaises(ValueError):
+            settle_deal(100, haggle=-1)
+
+    def test_haggle_on_batch_purchase_excludes_salt(self):
+        stats = ProfitStat(Difficulty.Classic, trading=20)
+        r = recipe(ingredients={"HealersHeather": 1}, salts={"Sun": 1})
+        self.assertAlmostEqual(stats.material_cost(r, bulk=7, half_price=True, haggle=5), (30 + 3 * 0.18) / 5)
+        self.assertAlmostEqual(stats.material_cost(r, bulk=7, half_price=False, haggle=0), (116 + 3 * 0.18) / 5)
+
     def test_customer_and_merchant_prices(self):
         r = recipe()
         stats = ProfitStat(difficulty=Difficulty.Classic)

@@ -3,6 +3,39 @@ const assert = require("node:assert/strict");
 require("../build/site/data.js");
 require("../build/site/logic.js");
 const { calculate, initial, filterRequests } = Alchemy;
+test("perfect haggle uses both sides before rounding and adds the bonus to the floored deal", () => {
+  const { settleDeal } = Alchemy;
+  assert.deepEqual(Alchemy.haggleRates, [0, 20, 30, 40, 45, 50]);
+  assert.deepEqual(
+    Alchemy.haggleRates.map((_, i) => settleDeal(42.75, 0, i).net),
+    [42, 50, 54, 59, 61, 63]
+  );
+  assert.deepEqual(
+    Alchemy.haggleRates.map((_, i) => settleDeal(0, 77.2, i).net),
+    [-78, -63, -55, -48, -44, -40]
+  );
+  assert.deepEqual(settleDeal(20.75, 8.875, 2), { before: 11, bonus: 8, net: 19 });
+  assert.equal(settleDeal(3, 0, 1).bonus, 0);
+  assert.equal(settleDeal(10, 0, 2).bonus, 3);
+  assert.equal(settleDeal(10000, 0, 1).bonus, 1999);
+});
+test("buy and sell use independent levels, with the shop discount before the batch haggle", () => {
+  const p = { ...initial(), sellHaggle: 4, buyHaggle: 5, trade: 20, bulk: 7, discount: 1 };
+  p.items.push({ id: 60, qty: 1 });
+  const r = calculate(TOME, p);
+  assert.equal(r.sale.net, 72);
+  assert.deepEqual(r.purchase, { before: -58, bonus: 28, net: -30 });
+  assert.equal(r.half, (30 + 3 * 0.18) / 5);
+  p.extras = [{ kind: "dull" }, { kind: "main", value: 25 }];
+  p.saleOnly = true;
+  const sale = calculate(TOME, p);
+  assert.deepEqual(sale.bonuses, [1, 2]);
+  assert.equal(sale.sale.net, 145);
+  assert.equal(sale.purchase, undefined);
+  assert.equal(sale.full, undefined);
+  p.target = "merchant";
+  assert.equal(calculate(TOME, p).sale.net, 14);
+});
 test("compatible additions are the directed intersection, excluding all mains", () => {
   const relation = (mains, id) => Alchemy.relation(TOME.compatibility, mains, id);
   assert.equal(relation([], 5), -1);

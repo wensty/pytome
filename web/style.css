@@ -530,6 +530,16 @@ summary::marker {
 .fields small {
   margin-bottom: 3px;
 }
+.deal-options .fields {
+  margin-bottom: 0;
+}
+.deal-options label:only-child {
+  grid-column: 1 / -1;
+}
+.deal-options select {
+  padding-inline: 7px;
+  font-size: 14px;
+}
 .fields input,
 .fields select,
 .extras > select {
@@ -725,6 +735,42 @@ tbody tr:hover > td,
 tbody tr:hover > th {
   background-color: #f2e6cc;
 }
+/* Only the viewport controls these widths. Filtering and precision changes leave them intact. */
+.affinity {
+  --name-width: 184px;
+  --primary-width: 0px;
+  --value-width: 102px;
+}
+.affinity.effect {
+  --primary-width: 88px;
+}
+.affinity table {
+  table-layout: fixed;
+  width: 100%;
+  min-width: calc(var(--name-width) + var(--primary-width) + 8 * var(--value-width));
+}
+.affinity thead th:first-child {
+  width: var(--name-width);
+}
+.affinity.effect thead th:nth-child(2) {
+  width: var(--primary-width);
+}
+.affinity th:first-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.affinity .pic {
+  flex: none;
+}
+.affinity td[colspan] {
+  text-align: left;
+}
+.affinity .empty {
+  position: sticky;
+  left: 0;
+  width: min(85vw, 32rem);
+  white-space: normal;
+}
 .affinity td,
 .affinity th,
 .matrix td,
@@ -765,6 +811,7 @@ tbody tr:hover > th {
   margin: auto;
   color: #271c14;
   width: 100%;
+  padding-inline: 2px;
 }
 .matrix td,
 .matrix th {
@@ -931,7 +978,16 @@ progress {
     font-size: 10px;
     letter-spacing: 1px;
   }
-  .affinity th:first-child,
+  .affinity {
+    --name-width: 130px;
+  }
+  .affinity th:first-child {
+    padding-inline: 5px;
+    font-size: 12px;
+  }
+  .affinity .chip {
+    gap: 4px;
+  }
   .matrix th:first-child {
     white-space: normal;
     min-width: 111px;

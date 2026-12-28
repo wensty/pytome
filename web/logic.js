@@ -38,7 +38,24 @@ globalThis.Alchemy = (() => {
     for (let i = 15; i < Math.min(level, 1014); i++) multiplier = f(multiplier + f(0.01));
     return multiplier;
   }
-  function materialCost(items, prices, bulk, greed) {
+  const haggleRates = [0, 20, 30, 40, 45, 50];
+  function haggleFloor(amount) {
+    const whole = Math.floor(amount);
+    return whole + (whole + 1 - amount < 0.0001 ? 1 : 0);
+  }
+  function settleDeal(sales, purchases, level = 0) {
+    const before = Math.floor(f(f(sales) - f(purchases)));
+    const rate = haggleRates[level] / 100;
+    if (!rate) return { before, bonus: 0, net: before };
+    // The game stores a multiplier. Only the achieved coefficient passes through decimal.
+    const limit = f(f(1 + rate) - 1);
+    const achieved = Math.min(1, f(f(rate) / limit));
+    const gross = f(Math.abs(f(sales)) + Math.abs(f(purchases)));
+    const maximum = haggleFloor(f(gross * limit));
+    const bonus = haggleFloor(f(maximum * achieved));
+    return { before, bonus, net: before + bonus };
+  }
+  function materialCost(items, prices, bulk, greed, buyHaggle, discountPrice) {
     const count = bulk ? 5 : 1;
     const discount = [0, 20, 25, 30, 35, 40, 45, 50][bulk];
     let purchase = 0,
@@ -55,8 +72,10 @@ globalThis.Alchemy = (() => {
       }
     }
     // Buy the ingredients together. Crafted salts have a separate estimated value.
-    const perBottle = (price) => (Math.ceil(price) + salts) / count;
-    return { full: perBottle(purchase), half: perBottle(purchase / 2) };
+    const full = settleDeal(0, purchase, buyHaggle);
+    const half = settleDeal(0, purchase / 2, buyHaggle);
+    const perBottle = (deal) => (salts - deal.net) / count;
+    return { full: perBottle(full), half: perBottle(half), purchase: discountPrice ? half : full, count };
   }
   function initial() {
     return {
@@ -73,6 +92,9 @@ globalThis.Alchemy = (() => {
       bulk: 0,
       base: 0,
       discount: 0,
+      saleOnly: false,
+      sellHaggle: 0,
+      buyHaggle: 0,
       target: "customer",
       extras: [],
     };
@@ -131,19 +153,23 @@ globalThis.Alchemy = (() => {
     const merchantBase = base(rated);
     const customerPrice = f(f(customerBase * multiplier) * requests) * (difficulty === 0 ? 2 : 1);
     const merchantPrice = f(f(merchantBase * (1 + sell / 4)) * f(0.2));
+    const customer = f(customerPrice * saleFactor);
+    const merchant = f(merchantPrice * saleFactor);
+    const sale = settleDeal(state.target === "merchant" ? merchant : customer, 0, state.sellHaggle);
     return {
       points,
       rated,
       bonuses,
       total,
       salt,
-      ...materialCost(items, data.items, bulk, greed),
+      ...(state.saleOnly ? {} : materialCost(items, data.items, bulk, greed, state.buyHaggle, state.discount)),
       customerBase,
       merchantBase,
       accepted: !!accepted.length,
-      customer: f(customerPrice * saleFactor),
-      merchant: f(merchantPrice * saleFactor),
+      customer,
+      merchant,
+      sale,
     };
   }
-  return { norm, matches, filterRequests, relation, initial, calculate };
+  return { norm, matches, filterRequests, relation, haggleRates, settleDeal, initial, calculate };
 })();

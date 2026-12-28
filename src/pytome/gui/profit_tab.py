@@ -4,7 +4,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 from ..effects import Effects, PotionBases
 from ..ingredients import Ingredients, Salts
-from ..profit import Difficulty, ProfitStat, calculate_profit, settle_deal
+from ..profit import HAGGLE_RATES, Difficulty, ProfitStat, calculate_profit, settle_deal
 from ..recipes import EffectTierList, IngredientNumList, Recipe, SaltGrainList
 from ..requirements import (
     AddHalfIngredient,
@@ -188,6 +188,29 @@ class ProfitTab(QtWidgets.QWidget):
         stats.addWidget(QtWidgets.QLabel("Talented Seller"), 3, 3)
         stats.addWidget(self.profit_talented_seller, 3, 4)
 
+        levels = ["None", "Very easy", "Easy", "Medium", "Hard", "Very hard"]
+        options = [f"{name} ({rate}%)" if rate else name for name, rate in zip(levels, HAGGLE_RATES)]
+        self.profit_sell_haggle = QtWidgets.QComboBox()
+        self.profit_buy_haggle = QtWidgets.QComboBox()
+        for combo in (self.profit_sell_haggle, self.profit_buy_haggle):
+            combo.addItems(options)
+            combo.setToolTip("Maximum gain at this haggling difficulty")
+        self.profit_sale_only = QtWidgets.QCheckBox("Sale only")
+        self.profit_half_price = QtWidgets.QCheckBox("Half price")
+        self.profit_bulk = QtWidgets.QSpinBox()
+        self.profit_bulk.setRange(0, 7)
+        stats.addWidget(QtWidgets.QLabel("Sell haggle"), 4, 0)
+        stats.addWidget(self.profit_sell_haggle, 4, 1)
+        stats.addWidget(self.profit_sale_only, 4, 3)
+        cost_controls = (
+            QtWidgets.QLabel("Buy haggle"), self.profit_buy_haggle, self.profit_half_price,
+            QtWidgets.QLabel("Bulk brewing"), self.profit_bulk,
+        )
+        for column, widget in enumerate(cost_controls):
+            stats.addWidget(widget, 5, column)
+            self.profit_sale_only.toggled.connect(widget.setHidden)
+        self.profit_sale_only.setChecked(True)
+
         editor_box = QtWidgets.QGroupBox("Profit Recipe Editor")
         editor = QtWidgets.QGridLayout(editor_box)
         layout.addWidget(editor_box)
@@ -283,10 +306,10 @@ class ProfitTab(QtWidgets.QWidget):
 
         output = QtWidgets.QHBoxLayout()
         self.profit_output = QtWidgets.QLabel("Sale estimate: -")
+        self.profit_output.setWordWrap(True)
         calc_btn = QtWidgets.QPushButton("Calculate Sale")
-        output.addWidget(self.profit_output)
+        output.addWidget(self.profit_output, 1)
         output.addWidget(calc_btn)
-        output.addStretch(1)
         layout.addLayout(output)
         layout.addStretch(1)
 
@@ -581,7 +604,17 @@ class ProfitTab(QtWidgets.QWidget):
             offer = f"{profit:.4f}"
             if int(float(offer)) != int(profit):
                 offer = f"{profit:.9g}"
-            self.profit_output.setText(f"{buyer} offer: {offer} G · Single sale before haggling: {settle_deal(profit)} G")
+            sale = settle_deal(profit, haggle=self.profit_sell_haggle.currentIndex())
+            result = f"{buyer} offer: {offer} G · Single sale: {sale} G"
+            if self.profit_sell_haggle.currentIndex():
+                result += f" (haggle +{sale - settle_deal(profit)} G)"
+            if not self.profit_sale_only.isChecked():
+                cost = profit_stat.material_cost(
+                    recipe, bulk=self.profit_bulk.value(), half_price=self.profit_half_price.isChecked(),
+                    haggle=self.profit_buy_haggle.currentIndex(),
+                )
+                result += f"\nEstimated unit cost: {cost:.2f} G · Net profit: {sale - cost:.2f} G"
+            self.profit_output.setText(result)
         except (ValueError, KeyError) as exc:
             QtWidgets.QMessageBox.warning(self, "Profit Calculator", str(exc))
 

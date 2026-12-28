@@ -3,6 +3,7 @@ from enum import IntEnum
 from math import floor
 
 from .effects import Effects
+from .ingredients import Ingredients, Salts
 from .recipes import Recipe
 from .requirements import ExtraEffects, Requirements, StrongRecipe, WeakRecipe
 
@@ -12,9 +13,30 @@ def _f32(value: float) -> float:
     return c_float(value).value
 
 
-def settle_deal(sales: float, purchases: float = 0) -> int:
-    """Gold exchanged before haggling. Pass the totals for both sides of one deal."""
-    return floor(_f32(_f32(sales) - _f32(purchases)))
+HAGGLE_RATES = (0, 20, 30, 40, 45, 50)
+
+
+def _haggle_floor(amount: float) -> int:
+    """Snap a bonus less than 0.0001 below an integer to that integer."""
+    whole = floor(amount)
+    return whole + int(whole + 1 - amount < 0.0001)
+
+
+def settle_deal(sales: float, purchases: float = 0, *, haggle: int = 0) -> int:
+    """Signed gold for one trade. Levels 1–5 assume a perfect haggle, 0 skips it."""
+    if not 0 <= haggle < len(HAGGLE_RATES):
+        raise ValueError("Haggle level must be in [0, 5].")
+    sales, purchases = _f32(sales), _f32(purchases)
+    before = floor(_f32(sales - purchases))
+    if not haggle:
+        return before
+    # Unity subtracts 1 from the stored multiplier. The achieved rate passes through decimal.
+    rate = HAGGLE_RATES[haggle] / 100
+    limit = _f32(_f32(1 + rate) - 1)
+    achieved = min(1, _f32(_f32(rate) / limit))
+    gross = _f32(abs(sales) + abs(purchases))
+    maximum = _haggle_floor(_f32(gross * limit))
+    return before + _haggle_floor(_f32(maximum * achieved))
 
 
 class Difficulty(IntEnum):
@@ -100,10 +122,36 @@ class ProfitStat:
         return multiplier
 
     @property
-    def _sale_factor(self) -> float:
+    def _greed(self) -> float:
         greed = _f32(4 - _f32(self.trading / 10))
         difficulty = _f32((1, 1, 0.4, 0.1)[self.difficulty])
-        return _f32(1 / _f32(greed / difficulty))
+        return _f32(greed / difficulty)
+
+    @property
+    def _sale_factor(self) -> float:
+        return _f32(1 / self._greed)
+
+    def material_cost(self, recipe: Recipe, *, bulk: int = 0, half_price: bool = False, haggle: int = 0) -> float:
+        """Estimate one bottle's share of a separate ingredient purchase and crafted salts."""
+        if not 0 <= bulk <= 7:
+            raise ValueError("Bulk brewing level must be in [0, 7].")
+        count = 5 if bulk else 1
+        discount = (0, 20, 25, 30, 35, 40, 45, 50)[bulk]
+
+        def used(units: int) -> int:
+            amount = units * count
+            return amount - (amount * discount + 49) // 100
+
+        greed = self._greed
+        cost = 0.0
+        for ingredient in Ingredients:
+            qty = used(recipe.ingredient_num_list[ingredient])
+            if qty:
+                price = _f32(_f32(ingredient.price / 4) * greed)
+                cost = _f32(cost + _f32(price * qty))
+        paid = -settle_deal(0, cost / 2 if half_price else cost, haggle=haggle)
+        salts = sum(used(recipe.salt_grain_list[salt]) * round(salt.gold_per_grain, 2) for salt in Salts)
+        return (paid + salts) / count
 
     def customer_offer(self, base: int, requests: float = 1.0) -> float:
         promotion = _f32(self._mult_popularity + _f32(self.potion_promotion / 20))

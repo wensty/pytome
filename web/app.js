@@ -246,7 +246,8 @@ function choices() {
       .map((o, id) => {
         const name = items ? itemName(id) : label(id);
         if (!A.matches(items ? o.name + " " + name : ep(id), $("#find").value)) return "";
-        return `<button data-act="choose" data-id="${id}" ${used.includes(id) ? "disabled" : ""}>${pic(id, items ? "i" : "e")}<span>${name}<small>${name !== o.name ? o.name : fmt(o.price) + " G"}</small></span></button>`;
+        const detail = name !== o.name ? o.name : items && p.saleOnly ? "" : fmt(o.price) + " G";
+        return `<button data-act="choose" data-id="${id}" ${used.includes(id) ? "disabled" : ""}>${pic(id, items ? "i" : "e")}<span>${name}<small>${detail}</small></span></button>`;
       })
       .join("") || empty();
 }
@@ -278,7 +279,7 @@ function rows(effects) {
       .map(
         ({ id, tier, want, qty }, index) => `<div class="row">
  ${pic(id, effects ? "e" : "i")}
- <div class="name">${effects ? label(id) : itemName(id)}<small>${effects ? D.effects[id].name : fmt(D.items[id].price) + " G / " + (id >= 58 ? t("粒", "grain") : t("份", "unit"))}</small></div>
+ <div class="name">${effects ? label(id) : itemName(id)}<small>${effects ? D.effects[id].name : p.saleOnly ? "" : fmt(D.items[id].price) + " G / " + (id >= 58 ? t("粒", "grain") : t("份", "unit"))}</small></div>
  ${
    effects
      ? `<label class="want"><input type="checkbox" data-want="${index}" ${want ? "checked" : ""}>${t("需求", "Wanted")}</label><div class="levels">${[1, 2, 3].map((n) => tab("tier", index + ":" + n, "ⅠⅡⅢ"[n - 1], n === tier)).join("")}</div>`
@@ -287,7 +288,7 @@ function rows(effects) {
  ${xbutton(effects ? "removeEffect" : "removeItem", index)}</div>`
       )
       .join("") ||
-    `<p class="empty">${effects ? t("请选择药效", "Choose effects") : t("尚未添加原料，成本计为 0", "No ingredients added. Cost is zero.")}</p>`
+    `<p class="empty">${effects ? t("请选择药效", "Choose effects") : t("尚未添加原料", "No ingredients added.")}</p>`
   );
 }
 const extraTypes = () => ({
@@ -339,16 +340,40 @@ function profit() {
   const stat = (key, zh, en, max) =>
     field(t(zh, en), `<input data-stat="${key}" type="number" min="0" max="${max}" value="${p[key]}">`);
   const entries = (xs) => xs.map((x, i) => [i, x]);
+  const levels = en
+    ? ["None", "Very easy", "Easy", "Medium", "Hard", "Very hard"]
+    : ["不议价", "非常简单", "简单", "中等", "困难", "非常困难"];
+  const haggle = (key, title) =>
+    field(
+      title,
+      select(
+        key,
+        A.haggleRates.map((rate, i) => [i, levels[i] + (rate ? ` · ${rate}%` : "")]),
+        p[key],
+        "data-p"
+      )
+    );
+  const needItems =
+    !p.saleOnly || p.extras.some(({ kind }) => ["limit", "include", "exclude", "main", "dull"].includes(kind));
   view.innerHTML = `<div class="columns"><div class="stack">
+ <section class="box deal-options">
+ <div class="tabs">${tab("saleOnly", 0, t("净利润", "Net profit"), !p.saleOnly)}${tab("saleOnly", 1, t("纯卖价预测", "Sale price only"), p.saleOnly)}</div>
+ <div class="fields">${haggle("sellHaggle", t("卖出议价上限", "Max sale bonus"))}${p.saleOnly ? "" : haggle("buyHaggle", t("买入议价上限", "Max purchase discount"))}</div>
+ </section>
  <section class="box">
  <div class="line"><h2>${icon("profit")}${t("药水配方", "Potion recipe")}</h2>${button("reset", icon("reset") + t("重置", "Reset"), "", "quiet")}</div>
  <div class="line sub"><b>${t("药效", "Effects")} <em id="points"></em></b>${select("base", entries(bases()), p.base, "data-p")}</div>
  ${rows(true)}
  ${button("add", icon("plus") + t("添加药效", "Add effect"), "effects", "add")}
  <p class="hint">${t("勾选顾客想要的效果。附加药效可能抵消需求等级。", "Check the effects requested by the customer. Incompatible additions reduce their tiers.")}</p>
- <div class="line sub"><b>${t("原料与盐", "Ingredients & salts")}</b><small id="counts"></small></div>
+ ${
+   needItems
+     ? `<div class="line sub"><b>${t("原料与盐", "Ingredients & salts")}</b><small id="counts"></small></div>
+ ${p.saleOnly ? `<p class="hint">${t("仅用于判断顾客的额外需求。", "Used only to check extra requests.")}</p>` : ""}
  ${rows(false)}
- ${button("add", icon("plus") + t("添加原料或盐", "Add ingredient or salt"), "items", "add")}
+ ${button("add", icon("plus") + t("添加原料或盐", "Add ingredient or salt"), "items", "add")}`
+     : ""
+ }
  </section>
  <section class="box"><div class="line"><h2>${icon("quests")}${t("顾客额外需求", "Extra requests")}</h2><small>${p.extras.length} / 4</small></div><div class="extras">${extras()}</div></section>
  </div><div class="stack">
@@ -360,42 +385,51 @@ function profit() {
  ${stat("sell", "向商人出售", "Merchant sales", 2)}${stat("promo", "药水推广", "Promotion", 5)}
  ${stat("demand", "药水需求", "Great demand", 2)}${stat("soldYesterday", "昨日售出药水数", "Potions sold yesterday", 99999)}
  ${stat("talent", "药水销售加成 %", "Talented seller %", 99999)}
- ${stat("bulk", "批量酿造", "Bulk brewing", 7)}</div>
+ ${p.saleOnly ? "" : stat("bulk", "批量酿造", "Bulk brewing", 7)}</div>
  ${button("max", t("点满有上限的天赋", "Max capped talents"), "", "add")}</details>
  <details class="box"><summary>${t("计算说明", "Calculation notes")}</summary>
- <p class="note">${t("按游戏普通交易计算，不含教程保底和讨价还价。强弱需求看原始等级。基价按抵消后的等级合计并向下取整，再计算报价。人气 15 级后，每级巅峰请继续加 1。", "Standard trades exclude the tutorial minimum and haggling. Strength requests use original tiers. Base price sums effective tiers and rounds down before sale bonuses. Add each paragon level to popularity 15.")}</p>
+ <p class="note">${t("按游戏普通交易计算，不含教程保底。强弱需求看原始等级。基价按抵消后的等级合计并向下取整，再计算报价。人气 15 级后，每级巅峰请继续加 1。", "Standard trades exclude the tutorial minimum. Strength requests use original tiers. Base price sums effective tiers and rounds down before sale bonuses. Add each paragon level to popularity 15.")}</p>
+ <p class="note">${t("议价按所选难度的最高收益预测，假设已解锁且双方金币充足。收益按取整前的交易总额计算，不足 1 金时可能没有收益。", "Haggling assumes the selected level is unlocked, a perfect result and enough gold. The bonus uses the unrounded trade total and can be zero on small trades.")}</p>
  <p class="note">${t("游戏对整笔交易的买卖差额向下取整。此处按单独卖一瓶、另行买齐原料计算。开启批量酿造后按五瓶分摊原料。盐按大典估价，不参与原料折扣。", "The game floors the net amount of the entire deal. This estimate sells one potion alone and buys ingredients separately in one purchase. Bulk brewing shares costs across five potions. Salts use fixed Tome estimates without shop discounts.")}</p></details></div></div>`;
   update();
 }
 function update() {
   const r = A.calculate(D, p);
   $("#points").textContent = r.points + " / 5";
-  $("#counts").textContent = fmt(r.total) + t(" 份 · ", " units · ") + fmt(r.salt) + t(" 粒盐", " grains");
+  if ($("#counts"))
+    $("#counts").textContent = fmt(r.total) + t(" 份 · ", " units · ") + fmt(r.salt) + t(" 粒盐", " grains");
   r.bonuses.forEach((b, i) => ($("#bonus" + i).textContent = "×" + b));
-  const cost = p.discount ? r.half : r.full,
-    valid = r.points > 0 && r.points <= 5;
+  const valid = r.points > 0 && r.points <= 5;
   const money = (n) => fmt(n) + " G";
   const offer = (n) => (Math.floor(+n.toFixed(4)) === Math.floor(n) ? money(n) : n.toPrecision(9) + " G");
   const customer = t("顾客", "Customer"),
     merchant = t("商人", "Merchant");
   const ok = valid && (p.target === "merchant" || r.accepted);
-  const settlement = Math.floor(r[p.target]);
+  const settlement = r.sale.net;
+  const cost = p.saleOnly ? 0 : p.discount ? r.half : r.full;
   const value = settlement - cost;
   const cut = r.rated.filter((e) => e.tier > e.effective).map((e) => label(e.id) + " " + e.tier + " → " + e.effective);
   const line = (a, b, cls = "") => `<div class="line ${cls}"><span>${a}</span><strong>${b}</strong></div>`;
+  const costDetails = p.saleOnly
+    ? ""
+    : `
+ ${line(t("单瓶结算", "Single sale"), ok ? money(settlement) : "—")}
+ ${p.buyHaggle ? line(t("每瓶购料节省", "Purchase savings per potion"), money(r.purchase.bonus / r.count)) : ""}
+ ${line(t("每瓶成本估算", "Estimated unit cost"), money(cost))}
+ ${line(t("结算 / 成本", "Sale / cost"), ok && cost ? fmt(settlement / cost) + " ×" : "—")}
+ <div class="line cost"><span>${t("原料购价", "Purchase")}</span><div class="tabs">${tab("discount", 0, t("原价", "Full"), !p.discount)}${tab("discount", 1, t("半价", "Half"), p.discount)}</div></div>`;
   $("#receipt").innerHTML =
-    `<div class="line"><h2>${icon("coin")}${t("收益估算", "Sale estimate")}</h2><small>${t("未议价", "Before haggling")}</small></div>
+    `<div class="line"><h2>${icon("coin")}${p.saleOnly ? t("卖价预测", "Sale estimate") : t("收益估算", "Profit estimate")}</h2><small>${p.sellHaggle ? t("卖出议价 ", "Sale bonus ") + A.haggleRates[p.sellHaggle] + "%" : t("卖出未议价", "No sale bonus")}</small></div>
  <div class="tabs">${tab("target", "customer", customer, p.target === "customer")}${tab("target", "merchant", merchant, p.target === "merchant")}</div>
- <div class="payout"><small>${t("每瓶净利润", "Net profit per potion")}</small><strong>${ok ? (value > 0 ? "+" : "") + fmt(value) : "—"} <i>G</i></strong></div>
+ <div class="payout"><small>${p.saleOnly ? t("单瓶到手价", "Gold per potion") : t("每瓶净利润", "Net profit per potion")}</small><strong>${ok ? (!p.saleOnly && value > 0 ? "+" : "") + fmt(value) : "—"} <i>G</i></strong></div>
  ${!valid ? `<p class="warning">${t("药效总等级须为 1 至 5。", "Use 1–5 effect points.")}</p>` : !ok ? `<p class="warning">${t("没有生效的需求药效，顾客不会接受。", "No requested effect remains active.")}</p>` : ""}
  ${cut.length ? `<p class="warning">${cut.join(" · ")}</p>` : ""}
  ${line(t("药水基价", "Base price"), ok ? money(r[p.target + "Base"]) : "—")}
  ${line(t("顾客报价", "Customer offer"), valid && r.accepted ? offer(r.customer) : "—")}
  ${line(t("商人报价", "Merchant offer"), valid ? offer(r.merchant) : "—")}
- ${line(t("单瓶结算", "Single sale"), ok ? money(settlement) : "—")}
- ${line(t("每瓶成本估算", "Estimated unit cost"), money(cost))}
- ${line(t("结算 / 成本", "Sale / cost"), ok && cost ? fmt(settlement / cost) + " ×" : "—")}
- <div class="line cost"><span>${t("原料购价", "Purchase")}</span><div class="tabs">${tab("discount", 0, t("原价", "Full"), !p.discount)}${tab("discount", 1, t("半价", "Half"), p.discount)}</div></div>`;
+ ${p.sellHaggle ? line(t("议价前结算", "Before haggling"), ok ? money(r.sale.before) : "—") : ""}
+ ${p.sellHaggle ? line(t("卖出议价收益", "Sale bonus"), ok ? "+" + money(r.sale.bonus) : "—") : ""}
+ ${costDetails}`;
 }
 
 const all = (zh, en, arr) => [["", t(zh, en)], ...arr];
@@ -665,14 +699,16 @@ function elements(f) {
    })
    .join("")}</tr>`;
         })
-        .join(""),
-      "affinity"
+        .join("") || `<tr><td colspan="${head.length}">${empty()}</td></tr>`,
+      "affinity " + f.mode
     )
   );
 }
 function results() {
   const f = filters[route];
+  const left = $(".affinity")?.scrollLeft;
   $("#results").innerHTML = { stock, elements, quests: requests, customers: requests, compatibility }[route](f);
+  if (left && route === "elements") $(".affinity").scrollLeft = left;
 }
 function path() {
   const tabs = Object.keys(D.chapters)
@@ -745,6 +781,10 @@ document.addEventListener("click", (event) => {
       p.items[n].qty = Math.max(0, Math.min(999999, p.items[n].qty + (act === "plus" ? 1 : -1)));
       profit();
       break;
+    case "saleOnly":
+      p.saleOnly = Boolean(n);
+      profit();
+      break;
     case "target":
       p.target = id;
       update();
@@ -805,7 +845,9 @@ document.addEventListener("click", (event) => {
       break;
     case "element":
       f.active = f.active === id ? "" : id;
-      browse();
+      $('[data-f="active"]').value = f.active;
+      results();
+      $(`.affinity [data-id="${id}"]`).focus({ preventScroll: true });
       break;
     case "mode":
       f.mode = id;

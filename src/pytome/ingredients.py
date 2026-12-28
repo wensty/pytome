@@ -2,6 +2,7 @@ from enum import IntEnum
 
 NUMBER_OF_INGREDIENTS = 58
 NUMBER_OF_SALTS = 5
+# Main Page gold per ingredient, in Recipe Dump column order.
 _ingredient_prices = [
     38.8,
     83.2,
@@ -50,16 +51,16 @@ _ingredient_prices = [
     57.6,
     70.4,
     106.4,
-    116.8,
-    404.0,
-    46.4,
+    112.8,
+    375.2,
+    36.4,
     65.2,
     65.2,
     75.6,
     113.2,
     122.4,
-    375.2,
-    443.2,
+    404.0,
+    174.4,
     1438.4,
 ]
 

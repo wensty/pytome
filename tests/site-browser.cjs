@@ -75,6 +75,36 @@ test("the receipt separates fractional offers, settlement and estimated costs", 
   assert.match(await receipt(), /单瓶结算\s+39 G/);
 });
 
+test("sale-only mode keeps the recipe and sale bonus, hiding purchase inputs until needed", async (t) => {
+  const browser = await chromium.launch({ channel: "chrome" });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: "zh-CN", viewport: { width: 390, height: 850 } });
+  await page.goto(site + "#profit");
+  const sell = '[data-p="sellHaggle"]',
+    buy = '[data-p="buyHaggle"]';
+  const payout = () => page.locator(".payout strong").innerText();
+  await page.selectOption(sell, "3");
+  assert.equal(await payout(), "-43 G");
+  await page.selectOption(buy, "5");
+  assert.equal(await payout(), "-5 G");
+  await page.click('[data-act="discount"][data-id="1"]');
+  assert.equal(await payout(), "+15 G");
+  await page.click('[data-act="saleOnly"][data-id="1"]');
+  assert.equal(await payout(), "35 G");
+  assert.equal(await page.locator(buy + ', [data-stat="bulk"], [data-qty], .cost').count(), 0);
+  assert.doesNotMatch(await page.locator("#receipt").innerText(), /成本|净利润/);
+  await page.selectOption('[data-add="extra"]', "dull");
+  assert.equal(await page.locator("[data-qty]").count(), 1);
+  assert.equal(await payout(), "52 G");
+  await page.click('[data-act="target"][data-id="merchant"]');
+  assert.equal(await payout(), "7 G");
+  await page.click('[data-act="saleOnly"][data-id="0"]');
+  assert.equal(await page.inputValue(buy), "5");
+  assert.equal(await page.inputValue(sell), "3");
+  assert.equal(await payout(), "-13 G");
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+});
+
 test("filtering effect elements keeps the page and table aligned when scrollbars disappear", async (t) => {
   const browser = await chromium.launch({ channel: "chrome", ignoreDefaultArgs: ["--hide-scrollbars"] });
   t.after(() => browser.close());
@@ -133,6 +163,35 @@ test("element values keep their column geometry when revealing full precision", 
       await cell.blur();
       assert.equal(await cell.innerText(), rounded);
       assert.deepEqual(await layout(page), before, locale + " " + mode + " blur");
+      const geometry = async () => (await layout(page)).columns.map(([left, width]) => width);
+      const widths = await geometry();
+      assert.equal(new Set(widths.slice(-8)).size, 1);
+      const select = page.locator('[data-f="active"]');
+      const search = page.locator("#search");
+      for (let i = 0; i < 8; i++) {
+        await select.selectOption(String(i));
+        assert.deepEqual(await geometry(), widths, locale + " " + mode + " filter " + i);
+      }
+      await select.selectOption("");
+      const table = page.locator(".affinity");
+      const left = await table.evaluate((el) => {
+        el.scrollLeft = el.scrollWidth;
+        return el.scrollLeft;
+      });
+      await page.click('.affinity [data-id="7"]');
+      assert.equal(await table.evaluate((el) => el.scrollLeft), left);
+      await select.selectOption("");
+      await search.fill(mode === "effect" ? "Healing" : "Windbloom");
+      assert.deepEqual(await geometry(), widths);
+      await search.fill("No such item");
+      assert.deepEqual(await geometry(), widths);
+      await search.fill("");
+      assert.deepEqual(await geometry(), widths);
+      assert.ok(
+        await table.evaluate((el) =>
+          Array.from(el.querySelectorAll(".el, .potential, .chip")).every((c) => c.scrollWidth <= c.clientWidth + 1)
+        )
+      );
     }
     await page.close();
   }
