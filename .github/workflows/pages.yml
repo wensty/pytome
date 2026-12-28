@@ -43,7 +43,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_web.py -v
       - run: python -m tools.build_site
       - run: node --check web/app.js && node --test tests/site.test.cjs
-      - name: Check table layout and Chinese searches in Chrome
+      - name: Check pricing, compatibility, table layout and Chinese searches in Chrome
         run: |
           npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.66.1
           node tests/site-browser.cjs

@@ -293,7 +293,7 @@ class CompatibilityTab(QtWidgets.QWidget):
         if selected:
             selected_effects = [self.ordered_effects[idx] for idx in selected]
             for col_idx, col_effect in enumerate(self.ordered_effects):
-                if all(Compatibility[main_effect.value][col_effect.value] for main_effect in selected_effects):
+                if all(Compatibility[main_effect.value][col_effect.value] == 1 for main_effect in selected_effects):
                     accepted_cols.add(col_idx)
         for idx, label in enumerate(self.top_icon_labels):
             if idx in accepted_cols:

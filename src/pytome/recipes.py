@@ -130,13 +130,11 @@ class Recipe:
     def is_exact_recipe(self) -> bool:
         return (sum(self.effect_tier_list) <= 5) and all(0 <= tier <= 3 for tier in self.effect_tier_list)
 
-    # calculate the base price of a recipe.
-    def base_price(self, required_effects: list[Effects] | None = None) -> float:
-
-        # Provide none to calculate merchant base price (requesting all effects.)
-        _tier_mult = [0, 0.4, 0.7, 1.0]
-        _required_effects = required_effects if required_effects is not None else list(Effects)
-        _base_price = 0.0
+    def base_price(self, required_effects: list[Effects] | None = None) -> int:
+        """Sum effective tiers in tenths, then floor once. Merchants count all effects."""
+        _tier_mult = (0, 4, 7, 10)
+        _required_effects = dict.fromkeys(required_effects) if required_effects is not None else Effects
+        _base_price = 0
         for effect in _required_effects:
             _this_effect_tier = self.effect_tier_list[effect]
             for extra_effect in Effects:
@@ -146,7 +144,7 @@ class Recipe:
                         break
             if _this_effect_tier > 0:
                 _base_price += _tier_mult[_this_effect_tier] * effect.base_price
-        return _base_price
+        return _base_price // 10
 
 
 class CommentType(IntEnum):

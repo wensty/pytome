@@ -67,6 +67,12 @@ const element = (el) => t(ez[D.elements.indexOf(el)], el.name);
 const label = (id) => t(zh[id], D.effects[id].name);
 const itemName = (id) => (id < 58 ? D.items[id].name : t(salts[id - 58], D.items[id].name));
 const ep = (id) => [D.effects[id].name, zh[id], alt[id], D.effects[id].element].join(" ");
+// Community categories keep their original names in both languages.
+const byType = ["Harmful", "Swamp", "Universal", "Pheromone", "Buff", "Necro"].map((group) => ({
+  group,
+  ids: D.effects.flatMap((effect, i) => (effect.group === group ? [i] : [])),
+}));
+const grouped = (render) => byType.map(({ group, ids }) => render(group, ids)).join("");
 const pic = (id, kind = "e") => `<img class="pic" src="icons/${kind}${id}.png" alt="" width="31" height="31">`;
 const chip = (id) => `<span class="chip" title="${D.effects[id].name}">${pic(id)}${label(id)}</span>`;
 const paths = {
@@ -97,8 +103,8 @@ const pages = {
   compatibility: [
     "效果相容性",
     "Compatibility",
-    "从需求效果出发，查看附加效果是否会削弱药效。",
-    "Choose a requested effect to see which additions weaken it.",
+    "选择一个或多个主要效果，找出与它们都相容的附加效果。",
+    "Choose one or more main effects to find additions compatible with all of them.",
   ],
   stock: [
     "商人图鉴",
@@ -141,7 +147,7 @@ const filters = {
   quests: { group: "", effects: [], query: "", page: 0 },
   stock: { group: "", query: "", hour: "", chapter: "", closeness: "", page: 0 },
   elements: { mode: "normal", active: "", query: "" },
-  compatibility: { id: 0, query: "", relation: "" },
+  compatibility: { mains: [0], query: "", group: "", relation: "" },
 };
 for (const r of [...D.customers, ...D.quests])
   r.search = [r.name, r.group, r.text, r.alternate, ...r.effects.map(ep)].join(" ");
@@ -195,15 +201,46 @@ window.addEventListener("hashchange", navigate);
 function showPicker(type) {
   pick = type;
   const effects = type !== "items";
-  modal.innerHTML = `<div class="line"><h2>${effects ? t("选择药效", "Choose an effect") : t("选择原料或盐", "Choose an ingredient or salt")}</h2>${xbutton("close")}</div>
- ${search(t("搜索名称…", "Search by name…"), "", "find")}<div class="choices"></div>`;
+  const multi = type === "compat";
+  const heading = multi
+    ? t("选择主要效果", "Choose main effects")
+    : effects
+      ? t("选择药效", "Choose an effect")
+      : t("选择原料或盐", "Choose an ingredient or salt");
+  modal.innerHTML = `<div class="line"><h2>${heading}</h2>${xbutton("close")}</div>
+ ${search(t("搜索名称…", "Search by name…"), "", "find")}<div class="choices"></div>
+ ${multi ? `<div class="line selection">${button("clearMains", t("清空选择", "Deselect all"), "", "quiet")}<strong id="selectedCount"></strong>${button("close", t("完成", "Done"))}</div>` : ""}`;
   modal.showModal();
+  if (multi)
+    modal.addEventListener(
+      "close",
+      () => {
+        if (route === "compatibility") {
+          browse();
+          $('.tools [data-id="compat"]').focus({ preventScroll: true });
+        }
+      },
+      { once: true }
+    );
   $("#find").focus();
   choices();
 }
 function choices() {
   const items = pick === "items";
-  const used = pick === "filter" ? filters[route].effects : pick === "compat" ? [] : p[pick].map((x) => x.id);
+  if (pick === "compat") {
+    $(".choices").innerHTML =
+      grouped((group, ids) => {
+        const choices = ids.filter((id) => A.matches(ep(id), $("#find").value));
+        if (!choices.length) return "";
+        return (
+          `<strong>${group}</strong>` +
+          choices.map((id) => tab("choose", id, chip(id), filters.compatibility.mains.includes(id))).join("")
+        );
+      }) || empty();
+    $("#selectedCount").textContent = t("已选 ", "Selected ") + filters.compatibility.mains.length;
+    return;
+  }
+  const used = pick === "filter" ? filters[route].effects : p[pick].map((x) => x.id);
   $(".choices").innerHTML =
     (items ? D.items : D.effects)
       .map((o, id) => {
@@ -213,9 +250,19 @@ function choices() {
       })
       .join("") || empty();
 }
+function toggleMain(id) {
+  const f = filters.compatibility;
+  f.mains = f.mains.includes(id) ? f.mains.filter((x) => x !== id) : [...f.mains, id];
+  if (!f.mains.length) f.relation = "";
+}
 function choose(id) {
-  if (pick === "compat") filters.compatibility.id = id;
-  else if (pick === "filter") {
+  if (pick === "compat") {
+    toggleMain(id);
+    choices();
+    $(`.choices [data-id="${id}"]`).focus({ preventScroll: true });
+    return;
+  }
+  if (pick === "filter") {
     filters[route].effects.push(id);
     filters[route].page = 0;
   } else if (pick === "items") p.items.push({ id, qty: 1 });
@@ -308,26 +355,16 @@ function profit() {
  <section class="receipt" aria-live="polite" id="receipt"></section>
  <details class="box settings" ${wasOpen ? "open" : ""}><summary>${t("难度与天赋", "Difficulty & talents")}</summary>
  <div class="fields">
- ${field(
-   t("计算规则", "Rules"),
-   select(
-     "model",
-     [
-       ["tome", "Tome V3.1"],
-       ["python", "pyTome"],
-     ],
-     p.model,
-     "data-p"
-   )
- )}
  ${field(t("游戏难度", "Difficulty"), select("difficulty", entries(["Explorer", "Classic", "Grandmaster", "Suffering"]), p.difficulty, "data-p"))}
- ${stat("popular", "人气等级", "Popularity", 99999)}${stat("trade", "交易天赋", "Trading", 20)}
+ ${stat("popular", "人气等级", "Popularity", 1014)}${stat("trade", "交易天赋", "Trading", 20)}
  ${stat("sell", "向商人出售", "Merchant sales", 2)}${stat("promo", "药水推广", "Promotion", 5)}
- ${stat("demand", "药水需求", "Great demand", 2)}${stat("served", "已服务顾客", "Served today", 99999)}
+ ${stat("demand", "药水需求", "Great demand", 2)}${stat("soldYesterday", "昨日售出药水数", "Potions sold yesterday", 99999)}
  ${stat("talent", "药水销售加成 %", "Talented seller %", 99999)}
  ${stat("bulk", "批量酿造", "Bulk brewing", 7)}</div>
  ${button("max", t("点满有上限的天赋", "Max capped talents"), "", "add")}</details>
- <details class="box"><summary>${t("计算说明", "Calculation notes")}</summary><p class="note">${t("初始示例为三级治疗。售价按相容性扣减后的等级计算。大典采用 V3.1 交易曲线并向下取整，商人报价低于 10 时保留一位小数。pyTome 沿用桌面端售价和额外需求规则，排除原料无加成。两种模式的成本均按主页标价和大典五瓶批次规则折算，含盐按快照估价。下方主线进度和此处天赋相互独立。", "The example starts at Healing III. Prices use effective tiers after compatibility penalties. Tome uses V3.1 trading and rounds sales down, retaining one decimal for merchant prices below 10. pyTome uses desktop sales and bonus rules, with no exclusion multiplier. Both apply the Tome five-bottle costing convention and snapshot salt estimates.")}</p></details></div></div>`;
+ <details class="box"><summary>${t("计算说明", "Calculation notes")}</summary>
+ <p class="note">${t("按游戏普通交易计算，不含教程保底和讨价还价。强弱需求看原始等级。基价按抵消后的等级合计并向下取整，再计算报价。人气 15 级后，每级巅峰请继续加 1。", "Standard trades exclude the tutorial minimum and haggling. Strength requests use original tiers. Base price sums effective tiers and rounds down before sale bonuses. Add each paragon level to popularity 15.")}</p>
+ <p class="note">${t("游戏对整笔交易的买卖差额向下取整。此处按单独卖一瓶、另行买齐原料计算。开启批量酿造后按五瓶分摊原料。盐按大典估价，不参与原料折扣。", "The game floors the net amount of the entire deal. This estimate sells one potion alone and buys ingredients separately in one purchase. Bulk brewing shares costs across five potions. Salts use fixed Tome estimates without shop discounts.")}</p></details></div></div>`;
   update();
 }
 function update() {
@@ -338,22 +375,26 @@ function update() {
   const cost = p.discount ? r.half : r.full,
     valid = r.points > 0 && r.points <= 5;
   const money = (n) => fmt(n) + " G";
+  const offer = (n) => (Math.floor(+n.toFixed(4)) === Math.floor(n) ? money(n) : n.toPrecision(9) + " G");
   const customer = t("顾客", "Customer"),
     merchant = t("商人", "Merchant");
   const ok = valid && (p.target === "merchant" || r.accepted);
-  const value = r[p.target] - cost;
+  const settlement = Math.floor(r[p.target]);
+  const value = settlement - cost;
   const cut = r.rated.filter((e) => e.tier > e.effective).map((e) => label(e.id) + " " + e.tier + " → " + e.effective);
   const line = (a, b, cls = "") => `<div class="line ${cls}"><span>${a}</span><strong>${b}</strong></div>`;
   $("#receipt").innerHTML =
-    `<div class="line"><h2>${icon("coin")}${t("收益估算", "Sale estimate")}</h2><small>${p.model === "tome" ? "Tome V3.1" : "pyTome"}</small></div>
+    `<div class="line"><h2>${icon("coin")}${t("收益估算", "Sale estimate")}</h2><small>${t("未议价", "Before haggling")}</small></div>
  <div class="tabs">${tab("target", "customer", customer, p.target === "customer")}${tab("target", "merchant", merchant, p.target === "merchant")}</div>
  <div class="payout"><small>${t("每瓶净利润", "Net profit per potion")}</small><strong>${ok ? (value > 0 ? "+" : "") + fmt(value) : "—"} <i>G</i></strong></div>
  ${!valid ? `<p class="warning">${t("药效总等级须为 1 至 5。", "Use 1–5 effect points.")}</p>` : !ok ? `<p class="warning">${t("没有生效的需求药效，顾客不会接受。", "No requested effect remains active.")}</p>` : ""}
  ${cut.length ? `<p class="warning">${cut.join(" · ")}</p>` : ""}
- ${line(t("顾客售价", "Customer offer"), valid && r.accepted ? money(r.customer) : "—")}
- ${line(t("商人售价", "Merchant offer"), valid ? money(r.merchant) : "—")}
- ${line(t("每瓶成本", "Cost per potion"), money(cost))}
- ${line(t("售价 / 成本", "Price / cost"), ok && cost ? fmt(r[p.target] / cost) + " ×" : "—")}
+ ${line(t("药水基价", "Base price"), ok ? money(r[p.target + "Base"]) : "—")}
+ ${line(t("顾客报价", "Customer offer"), valid && r.accepted ? offer(r.customer) : "—")}
+ ${line(t("商人报价", "Merchant offer"), valid ? offer(r.merchant) : "—")}
+ ${line(t("单瓶结算", "Single sale"), ok ? money(settlement) : "—")}
+ ${line(t("每瓶成本估算", "Estimated unit cost"), money(cost))}
+ ${line(t("结算 / 成本", "Sale / cost"), ok && cost ? fmt(settlement / cost) + " ×" : "—")}
  <div class="line cost"><span>${t("原料购价", "Purchase")}</span><div class="tabs">${tab("discount", 0, t("原价", "Full"), !p.discount)}${tab("discount", 1, t("半价", "Half"), p.discount)}</div></div>`;
 }
 
@@ -433,20 +474,30 @@ function browse() {
   } else {
     hint = t("搜索附加效果…", "Find additional effects…");
     html = select(
-      "relation",
-      [
-        ["", t("所有关系", "All relations")],
-        ["1", t("相容", "Compatible")],
-        ["0", t("冲突", "Incompatible")],
-      ],
-      f.relation
+      "group",
+      all(
+        "全部类型",
+        "All types",
+        byType.filter(({ group }) => group !== "Necro").map(({ group }) => group)
+      ),
+      f.group
     );
+    if (f.mains.length)
+      html += select(
+        "relation",
+        [
+          ["", t("所有关系", "All relations")],
+          ["1", t("相容", "Compatible")],
+          ["0", t("冲突", "Incompatible")],
+        ],
+        f.relation
+      );
   }
   const top =
     route === "elements"
       ? `<div class="tabs">${tab("mode", "normal", t("常规距离", "Normal distance"), f.mode === "normal")}${tab("mode", "short", t("短距离", "Short distance"), f.mode === "short")}${tab("mode", "effect", t("效果元素分类", "Effect elements"), f.mode === "effect")}</div>`
       : route === "compatibility"
-        ? `<div class="line focus"><strong>${t("需求效果", "Requested effect")}</strong>${button("add", chip(f.id) + " ▾", "compat")}<span>${t("选择下表任一行可切换需求效果。", "Choose any row below to switch requested effect.")}</span></div>`
+        ? `<div class="line focus"><strong>${t("主要效果", "Main effects")}</strong>${f.mains.map((i) => button("toggleMain", chip(i) + " ×", i)).join("")}${button("add", icon("plus") + t("选择效果", "Choose effects"), "compat")}</div>`
         : "";
   view.innerHTML = `<div class="box tools">${top}<div class="filters">${search(hint, f.query)}${html}${button("clear", icon("reset") + t("清除", "Clear"), "", "quiet")}</div>
  ${f.effects?.length ? `<div class="chips">${t("同时包含", "Contains all")} ${f.effects.map((id) => button("pop", chip(id) + " ×", id)).join("")}</div>` : ""}</div><div id="results"></div>`;
@@ -517,26 +568,42 @@ function stock(f) {
   );
 }
 function compatibility(f) {
-  const row = D.compatibility[f.id];
-  const groups = [1, 0]
-    .map((mode) => {
-      if (f.relation !== "" && +f.relation !== mode) return "";
-      const filtered = D.effects.map((_, i) => i).filter((i) => row[i] === mode && A.matches(ep(i), f.query));
-      return `<section class="box group"><h2>${mode ? t("相容", "Compatible") : t("冲突", "Incompatible")} <em>${filtered.length}</em></h2><div class="chips">${filtered.map((i) => button("request", chip(i), i, mode ? "" : "bad")).join("") || empty()}</div></section>`;
-    })
-    .join("");
-  const ids = D.effects.map((_, i) => i).sort((a, b) => D.effects[a].group.localeCompare(D.effects[b].group));
-  const cols = ids.filter((i) => A.matches(ep(i), f.query) && (f.relation === "" || +f.relation === row[i]));
+  const ids = byType.flatMap(({ ids }) => ids);
+  const relations = D.effects.map((_, i) => A.relation(D.compatibility, f.mains, i));
+  const cols = ids.filter(
+    (i) =>
+      (!f.group || f.group === D.effects[i].group) &&
+      A.matches(ep(i), f.query) &&
+      (f.relation === "" || +f.relation === relations[i])
+  );
+  const groups = !f.mains.length
+    ? ""
+    : [1, 0]
+        .map((mode) => {
+          if (f.relation !== "" && +f.relation !== mode) return "";
+          const filtered = cols.filter((i) => relations[i] === mode);
+          const heading = mode ? t("全部相容", "Compatible with all") : t("至少一项冲突", "Conflicts with one or more");
+          const chips = grouped((group, members) => {
+            const matches = members.filter((i) => filtered.includes(i));
+            if (!matches.length) return "";
+            return `<div class="effect-type"><strong>${group === "Necro" ? "" : group}</strong><div class="chips">${matches.map((i) => button("request", chip(i), i, mode ? "" : "bad")).join("")}</div></div>`;
+          });
+          return `<section class="box group" data-relation="${mode}"><h2>${heading} <em>${filtered.length}</em></h2>${chips || empty()}</section>`;
+        })
+        .join("");
   const matrix = table(
     [
-      t("需求 ↓  附加 →", "Want ↓  Add →"),
-      ...cols.map((j) => `<span title="${label(j)}" aria-label="${label(j)}">${pic(j)}</span>`),
+      t("主要 ↓  附加 →", "Main ↓  Add →"),
+      ...cols.map(
+        (j) =>
+          `<span class="${relations[j] === 1 ? "match" : ""}" title="${label(j)}" aria-label="${label(j)}">${pic(j)}</span>`
+      ),
     ],
     cols.length
       ? ids
           .map(
             (i) =>
-              `<tr class="${i === f.id ? "active" : ""}"><th>${button("request", chip(i), i)}</th>${cols
+              `<tr class="${f.mains.includes(i) ? "active" : ""}"><th>${tab("toggleMain", i, chip(i), f.mains.includes(i))}</th>${cols
                 .map((j) => {
                   const v = D.compatibility[i][j];
                   return `<td title="${label(i)} → ${label(j)}" class="v${v}">${v === 1 ? "✓" : v === 0 ? "×" : "·"}</td>`;
@@ -547,7 +614,7 @@ function compatibility(f) {
       : "",
     "matrix"
   );
-  return `<p class="note">${t("药效相容性有方向。绿色 ✓ 相容，红色 × 抵消等级。点击药效可反向查询。", "Order matters. Green ✓ is compatible. Red × reduces the tier. Select an effect to check the reverse direction.")}</p>${groups}<h2>${t("相容性全表", "Compatibility matrix")}</h2>${matrix}`;
+  return `<p class="note">${t("相容性有方向。点击结果可单独反查该效果，点击表格行名可增删主要效果。", "Direction matters. Select a result to look it up on its own, or toggle main effects using the row labels.")}</p>${groups}<h2>${t("相容性全表", "Compatibility matrix")}</h2>${matrix}`;
 }
 function elements(f) {
   const effect = f.mode === "effect",
@@ -696,6 +763,7 @@ document.addEventListener("click", (event) => {
       browse();
       break;
     case "clear":
+      if (route === "compatibility") f.mains = [];
       Object.assign(f, {
         group: "",
         query: "",
@@ -710,8 +778,26 @@ document.addEventListener("click", (event) => {
       });
       browse();
       break;
+    case "clearMains":
+      f.mains = [];
+      f.relation = "";
+      choices();
+      break;
+    case "toggleMain": {
+      const table = el.closest(".matrix");
+      const position = table && [table.scrollLeft, table.scrollTop, table.getBoundingClientRect().top];
+      toggleMain(n);
+      browse();
+      if (position && $(".matrix")) {
+        $(".matrix").scrollTo(position[0], position[1]);
+        window.scrollBy(0, $(".matrix").getBoundingClientRect().top - position[2]);
+        $(`.matrix [data-id="${n}"]`).focus({ preventScroll: true });
+      }
+      break;
+    }
     case "request":
-      f.id = n;
+      f.mains = [n];
+      f.group = "";
       f.query = "";
       f.relation = "";
       browse();
@@ -773,7 +859,7 @@ document.addEventListener("change", (event) => {
     results();
   }
   if (d.p) {
-    p[d.p] = d.p === "model" ? v : +v;
+    p[d.p] = +v;
     update();
   }
   if (d.want != null) {

@@ -4,7 +4,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 from ..effects import Effects, PotionBases
 from ..ingredients import Ingredients, Salts
-from ..profit import Difficulty, ProfitStat, calculate_profit
+from ..profit import Difficulty, ProfitStat, calculate_profit, settle_deal
 from ..recipes import EffectTierList, IngredientNumList, Recipe, SaltGrainList
 from ..requirements import (
     AddHalfIngredient,
@@ -157,7 +157,7 @@ class ProfitTab(QtWidgets.QWidget):
         self.profit_sell_to_merchant = QtWidgets.QLineEdit("2")
         self.profit_potion_promotion = QtWidgets.QLineEdit("5")
         self.profit_great_demand = QtWidgets.QLineEdit("2")
-        self.profit_customers_served = QtWidgets.QLineEdit("18")
+        self.profit_sold_yesterday = QtWidgets.QLineEdit("18")
         self.profit_talented_seller = QtWidgets.QLineEdit("0")
 
         stats.addWidget(QtWidgets.QLabel("Difficulty"), 0, 0)
@@ -183,8 +183,8 @@ class ProfitTab(QtWidgets.QWidget):
         max_demand_btn = QtWidgets.QPushButton("Max")
         stats.addWidget(max_demand_btn, 2, 5)
 
-        stats.addWidget(QtWidgets.QLabel("Customers Served"), 3, 0)
-        stats.addWidget(self.profit_customers_served, 3, 1)
+        stats.addWidget(QtWidgets.QLabel("Potions Sold Yesterday"), 3, 0)
+        stats.addWidget(self.profit_sold_yesterday, 3, 1)
         stats.addWidget(QtWidgets.QLabel("Talented Seller"), 3, 3)
         stats.addWidget(self.profit_talented_seller, 3, 4)
 
@@ -230,11 +230,9 @@ class ProfitTab(QtWidgets.QWidget):
         required = QtWidgets.QGridLayout(required_box)
         layout.addWidget(required_box)
         self.profit_required_effects = QtWidgets.QLineEdit()
-        self.profit_exact = QtWidgets.QCheckBox("Exact")
         add_required_btn = QtWidgets.QPushButton("Add from Selector")
         required.addWidget(self.profit_required_effects, 0, 0)
-        required.addWidget(self.profit_exact, 0, 1)
-        required.addWidget(add_required_btn, 0, 2)
+        required.addWidget(add_required_btn, 0, 1)
 
         requests_box = QtWidgets.QGroupBox("Customer Requests")
         requests = QtWidgets.QGridLayout(requests_box)
@@ -284,8 +282,8 @@ class ProfitTab(QtWidgets.QWidget):
         requests.setColumnStretch(5, 2)
 
         output = QtWidgets.QHBoxLayout()
-        self.profit_output = QtWidgets.QLabel("Profit: -")
-        calc_btn = QtWidgets.QPushButton("Calculate Profit")
+        self.profit_output = QtWidgets.QLabel("Sale estimate: -")
+        calc_btn = QtWidgets.QPushButton("Calculate Sale")
         output.addWidget(self.profit_output)
         output.addWidget(calc_btn)
         output.addStretch(1)
@@ -392,37 +390,21 @@ class ProfitTab(QtWidgets.QWidget):
         }
         pt = self._main_text_pt()
         for combo, folder, items in self._selector_combos:
-            current_value = combo.currentData(QtCore.Qt.ItemDataRole.UserRole) or combo.currentText()
-            combo.clear()
-            font = combo.font()
-            font.setPointSize(max(pt, 10))
-            combo.setFont(font)
-            for text, icon_name in items:
-                combo.addItem(text)
-                combo.setItemData(combo.count() - 1, icon_name if icon_name else text, QtCore.Qt.ItemDataRole.UserRole)
-                combo.setItemData(combo.count() - 1, text, QtCore.Qt.ItemDataRole.ToolTipRole)
-                if icon_name:
-                    icon_size = self._inline_icon_px()
-                    icon = self.icon_cache.icon(folder, icon_name, icon_size)
-                    if icon is not None:
-                        combo.setItemIcon(combo.count() - 1, icon)
-            if current_value:
-                restored = False
-                for idx in range(combo.count()):
-                    item_value = combo.itemData(idx, QtCore.Qt.ItemDataRole.UserRole)
-                    if str(item_value or "") == str(current_value):
-                        combo.setCurrentIndex(idx)
-                        restored = True
-                        break
-                if not restored:
-                    idx = combo.findText(str(current_value))
-                    if idx >= 0:
-                        combo.setCurrentIndex(idx)
-            elif (
-                combo in (self.profit_add_ingredient, self.profit_half_ingredient, self.profit_exclude_ingredient, self.profit_base, self.profit_not_base)
-                and combo.count() > 0
-            ):
-                combo.setCurrentIndex(combo.count() - 1)
+            # Keep "Clear" as an empty selection. Rebuilding a combo must not change another request.
+            with QtCore.QSignalBlocker(combo):
+                current_value = combo.currentData() or ""
+                combo.clear()
+                font = combo.font()
+                font.setPointSize(max(pt, 10))
+                combo.setFont(font)
+                for text, icon_name in items:
+                    combo.addItem(text, icon_name)
+                    combo.setItemData(combo.count() - 1, text, QtCore.Qt.ItemDataRole.ToolTipRole)
+                    if icon_name:
+                        icon = self.icon_cache.icon(folder, icon_name, self._inline_icon_px())
+                        if icon is not None:
+                            combo.setItemIcon(combo.count() - 1, icon)
+                combo.setCurrentIndex(max(0, combo.findData(current_value)))
         for combo in popup_target_combos:
             if dropdown_mode == "matrix_large":
                 if combo in (self.profit_recipe_base, self.profit_base, self.profit_not_base):
@@ -524,6 +506,8 @@ class ProfitTab(QtWidgets.QWidget):
     def _calculate_profit(self) -> None:
         try:
             recipe = self._build_profit_recipe()
+            if not recipe.is_exact_recipe or not any(recipe.effect_tier_list):
+                raise ValueError("Use 1–5 effect points, with at most 3 per effect.")
             required_effects = _parse_enum_list(self.profit_required_effects.text(), Effects, "effect_name")
             is_customer_result = bool(required_effects)
             if is_customer_result:
@@ -547,27 +531,20 @@ class ProfitTab(QtWidgets.QWidget):
                 sell_potions_to_merchant=_read_int(self.profit_sell_to_merchant.text(), "Sell to Merchant", max_value=2),
                 potion_promotion=_read_int(self.profit_potion_promotion.text(), "Potion Promotion", max_value=5),
                 great_potion_demand=_read_int(self.profit_great_demand.text(), "Great Demand", max_value=2),
-                customers_served=_read_int(self.profit_customers_served.text(), "Customers Served"),
+                potions_sold_yesterday=_read_int(self.profit_sold_yesterday.text(), "Potions Sold Yesterday"),
                 talented_potion_seller=_read_int(self.profit_talented_seller.text(), "Talented Seller"),
             )
 
             requests: list[Requirements] = []
-            exact = self.profit_exact.isChecked()
-
-            def _selected_name(combo: QtWidgets.QComboBox) -> str:
-                data = combo.currentData(QtCore.Qt.ItemDataRole.UserRole)
-                if data is not None and str(data).strip():
-                    return str(data).strip()
-                return combo.currentText().strip()
 
             if is_customer_result:
                 if self.profit_request_dull.isChecked():
                     requests.append(DullRecipe())
                 if self.profit_lowlander.text().strip():
-                    requests.append(LowlanderRecipe(int(self.profit_lowlander.text())))
-                add_name = _selected_name(self.profit_add_ingredient)
-                half_name = _selected_name(self.profit_half_ingredient)
-                exclude_name = _selected_name(self.profit_exclude_ingredient)
+                    requests.append(LowlanderRecipe(_read_int(self.profit_lowlander.text(), "Ingredient limit", 1, 3)))
+                add_name = self.profit_add_ingredient.currentData()
+                half_name = self.profit_half_ingredient.currentData()
+                exclude_name = self.profit_exclude_ingredient.currentData()
                 if add_name:
                     ingredient = _parse_enum_list(add_name, Ingredients, "ingredient_name")[0]
                     requests.append(AddOneIngredient(ingredient))
@@ -577,18 +554,16 @@ class ProfitTab(QtWidgets.QWidget):
                 if exclude_name:
                     ingredient = _parse_enum_list(exclude_name, Ingredients, "ingredient_name")[0]
                     requests.append(ExcludeIngredient(ingredient))
-                if self.profit_base.currentText().strip():
-                    base = _parse_enum_list(self.profit_base.currentText(), PotionBases)[0]
-                    requests.append(IsCertainBase(base))
-                if self.profit_not_base.currentText().strip():
-                    base = _parse_enum_list(self.profit_not_base.currentText(), PotionBases)[0]
-                    requests.append(IsNotCertainBase(base))
+                if base_name := self.profit_base.currentData():
+                    requests.append(IsCertainBase(PotionBases[base_name]))
+                if forbidden_name := self.profit_not_base.currentData():
+                    requests.append(IsNotCertainBase(PotionBases[forbidden_name]))
                 if self.profit_request_weak.isChecked():
-                    requests.append(WeakRecipe(required_effects, exact))
+                    requests.append(WeakRecipe(required_effects, exact=True))
                 if self.profit_request_strong.isChecked():
-                    requests.append(StrongRecipe(required_effects, exact))
+                    requests.append(StrongRecipe(required_effects, exact=True))
                 if self.profit_request_extra.isChecked():
-                    requests.append(ExtraEffects(required_effects, exact))
+                    requests.append(ExtraEffects(required_effects, exact=True))
 
                 if len(requests) > 4:
                     raise ValueError("Customers can only make up to 4 requests.")
@@ -599,8 +574,14 @@ class ProfitTab(QtWidgets.QWidget):
                 required_effects=required_effects if is_customer_result else None,
                 requests=requests if (is_customer_result and requests) else None,
             )
-            result_type = "Customer Result" if is_customer_result else "Merchant Result"
-            self.profit_output.setText(f"Profit: {profit:.1f} ({result_type})")
+            if is_customer_result and not profit:
+                self.profit_output.setText("No requested effect remains active.")
+                return
+            buyer = "Customer" if is_customer_result else "Merchant"
+            offer = f"{profit:.4f}"
+            if int(float(offer)) != int(profit):
+                offer = f"{profit:.9g}"
+            self.profit_output.setText(f"{buyer} offer: {offer} G · Single sale before haggling: {settle_deal(profit)} G")
         except (ValueError, KeyError) as exc:
             QtWidgets.QMessageBox.warning(self, "Profit Calculator", str(exc))
 
@@ -681,8 +662,8 @@ class ProfitTab(QtWidgets.QWidget):
             # Base and Not Base are mutually exclusive.
             sender_obj = self.sender()
             sender_combo = sender_obj if isinstance(sender_obj, QtWidgets.QComboBox) else None
-            base_text = self.profit_base.currentText().strip()
-            not_base_text = self.profit_not_base.currentText().strip()
+            base_text = self.profit_base.currentData()
+            not_base_text = self.profit_not_base.currentData()
             if base_text and not_base_text:
                 if sender_obj is self.profit_not_base:
                     self.profit_base.setCurrentIndex(self.profit_base.count() - 1)
@@ -733,8 +714,8 @@ class ProfitTab(QtWidgets.QWidget):
                     except ValueError:
                         parsed_effects = []
                 parsed_effects = parsed_effects or []
-                base_text = self.profit_base.currentText().strip()
-                not_base_text = self.profit_not_base.currentText().strip()
+                base_text = self.profit_base.currentData()
+                not_base_text = self.profit_not_base.currentData()
                 if parsed_effects and (base_text or not_base_text):
                     if base_text:
                         allowed_bases = [PotionBases[base_text]]

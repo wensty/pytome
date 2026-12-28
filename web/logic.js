@@ -23,23 +23,54 @@ globalThis.Alchemy = (() => {
         matches(r.search, query)
     );
   }
+  function relation(matrix, mains, extra) {
+    if (!mains.length || mains.includes(extra)) return -1;
+    return mains.every((id) => matrix[id][extra] === 1) ? 1 : 0;
+  }
   const sum = (arr) => arr.reduce((a, b) => a + b, 0);
-  const up = (n) => Math.ceil(n - 1e-8);
-  const down = (n) => Math.floor(n + 1e-8);
+  // Match Unity's single-precision arithmetic through the final deal floor.
+  const f = Math.fround;
+  function popularity(level) {
+    let multiplier = 1;
+    for (const tier of [2, 5, 7, 10, 13, 15]) {
+      if (level >= tier) multiplier = f(multiplier + f(0.1));
+    }
+    for (let i = 15; i < Math.min(level, 1014); i++) multiplier = f(multiplier + f(0.01));
+    return multiplier;
+  }
+  function materialCost(items, prices, bulk, greed) {
+    const count = bulk ? 5 : 1;
+    const discount = [0, 20, 25, 30, 35, 40, 45, 50][bulk];
+    let purchase = 0,
+      salts = 0;
+    for (const { id, qty } of items) {
+      const amount = count * qty;
+      // The game rounds the discount down on a tie (2.5 saved means 3 used).
+      const used = amount - Math.floor((amount * discount + 49) / 100);
+      if (id >= 58) salts += used * prices[id].price;
+      else {
+        // The reference table lists the Classic purchase price at trading level 0.
+        const unit = f(f(prices[id].price / 4) * greed);
+        purchase = f(purchase + f(unit * used));
+      }
+    }
+    // Buy the ingredients together. Crafted salts have a separate estimated value.
+    const perBottle = (price) => (Math.ceil(price) + salts) / count;
+    return { full: perBottle(purchase), half: perBottle(purchase / 2) };
+  }
   function initial() {
     return {
       effects: [{ id: 0, tier: 3, want: true }],
       items: [{ id: 25, qty: 1 }],
       difficulty: 1,
-      popular: 0,
+      popular: 1,
       trade: 0,
       sell: 0,
       promo: 0,
       demand: 0,
-      served: 0,
+      soldYesterday: 0,
       talent: 0,
       bulk: 0,
-      model: "tome",
       base: 0,
       discount: 0,
       target: "customer",
@@ -47,13 +78,12 @@ globalThis.Alchemy = (() => {
     };
   }
   function calculate(data, state) {
-    const { effects, items, difficulty, popular, trade, sell, promo, demand, served, talent, bulk } = state;
-    const tome = state.model === "tome";
+    const { effects, items, difficulty, popular, trade, sell, promo, demand, soldYesterday, talent, bulk } = state;
     const points = sum(effects.map((e) => e.tier));
     const rated = effects.map((e) => {
       const relation = (extra) => data.compatibility[e.id][extra.id];
       const effective = Math.max(0, e.tier - sum(effects.filter((x) => relation(x) === 0).map((x) => x.tier)));
-      const price = data.effects[e.id].price * [0, 0.4, 0.7, 1][effective];
+      const price = f(data.effects[e.id].price * f([0, 0.4, 0.7, 1][effective]));
       return { ...e, effective, price, extra: effects.filter((x) => relation(x) === 1).length };
     });
     const requested = rated.filter((e) => e.want);
@@ -61,7 +91,7 @@ globalThis.Alchemy = (() => {
     const herbs = items.filter((x) => x.id < 58 && x.qty > 0);
     const total = sum(herbs.map((x) => x.qty));
     const salt = sum(items.filter((x) => x.id >= 58).map((x) => x.qty));
-    const maxTier = Math.max(0, ...requested.map((e) => (tome ? e.effective : e.tier)));
+    const maxTier = Math.max(0, ...requested.map((e) => e.tier));
     const extra = Math.max(0, ...accepted.map((e) => e.extra));
     const bonuses = state.extras.map(({ kind, value }) => {
       const qty = herbs.find((x) => x.id === value)?.qty || 0;
@@ -71,7 +101,7 @@ globalThis.Alchemy = (() => {
         case "strong":
           return maxTier === 3 ? 1.5 : 1;
         case "limit":
-          return herbs.length && herbs.length <= value ? [1, 3, 2, 1.5][value] : 1;
+          return herbs.length <= value ? [1, 3, 2, 1.5][value] : 1;
         case "base":
           return state.base === value ? 2 : 1;
         case "avoidBase":
@@ -79,7 +109,7 @@ globalThis.Alchemy = (() => {
         case "include":
           return qty > 0 ? 1.5 : 1;
         case "exclude":
-          return qty === 0 && tome ? 1.5 : 1;
+          return qty === 0 ? 1.5 : 1;
         case "main":
           return qty > 0 && qty * 2 >= total ? 2 : 1;
         case "dull":
@@ -90,40 +120,30 @@ globalThis.Alchemy = (() => {
           return 1;
       }
     });
-    // V3.1 and the desktop app use different intermediate trading and popularity curves.
-    const trading = tome ? 40 / (40 - trade) : 1 + trade * 0.05;
-    const popularity =
-      popular >= 15
-        ? 1.6 + (popular - 15) / 100
-        : popular === 1 && tome
-          ? 1
-          : [1, 1.1, 1.1, 1.1, 1.1, 1.2, 1.2, 1.3, 1.3, 1.3, 1.4, 1.4, 1.4, 1.5, 1.5][popular];
-    const multiplier = trading * (popularity + promo * 0.05 + (talent + demand * served) / 100);
-    const customer =
-      sum(accepted.map((e) => e.price)) *
-      0.25 *
-      [2, 1, 0.4, 0.1][difficulty] *
-      multiplier *
-      bonuses.reduce((a, b) => a * b, 1);
-    const merchant = sum(rated.map((e) => e.price)) * 0.05 * [1, 1, 0.4, 0.1][difficulty] * trading * (1 + sell * 0.25);
-    // The cost columns use the sheet's five-bottle batch, rounded for each item.
-    const factor = bulk ? (85 - 5 * bulk) / 100 : 1;
-    const batch = (x) => up(x.qty * 5 * factor) / 5;
-    const raw = sum(items.map((x) => batch(x) * data.items[x.id].price));
-    const adjusted = raw * (1.5 - trading / 2) * [1, 1, 2.5, 10][difficulty];
+    const greed = f(f(4 - f(trade / 10)) / f([1, 1, 0.4, 0.1][difficulty]));
+    const saleFactor = f(1 / greed);
+    const promotion = f(popularity(popular) + f(promo / 20));
+    const seller = f(promotion + f(talent * f(0.01)));
+    const multiplier = f(seller + f(f(demand / 100) * soldYesterday));
+    const requests = bonuses.reduce((a, b) => f(a * b), 1);
+    const base = (rows) => Math.floor(sum(rows.map((e) => e.price)));
+    const customerBase = base(accepted);
+    const merchantBase = base(rated);
+    const customerPrice = f(f(customerBase * multiplier) * requests) * (difficulty === 0 ? 2 : 1);
+    const merchantPrice = f(f(merchantBase * (1 + sell / 4)) * f(0.2));
     return {
       points,
       rated,
       bonuses,
       total,
       salt,
-      raw,
-      full: up(adjusted),
-      half: up(adjusted / 2),
+      ...materialCost(items, data.items, bulk, greed),
+      customerBase,
+      merchantBase,
       accepted: !!accepted.length,
-      customer: tome ? down(customer) : customer,
-      merchant: tome ? (merchant < 10 ? down(merchant * 10) / 10 : down(merchant)) : merchant,
+      customer: f(customerPrice * saleFactor),
+      merchant: f(merchantPrice * saleFactor),
     };
   }
-  return { norm, matches, filterRequests, initial, calculate };
+  return { norm, matches, filterRequests, relation, initial, calculate };
 })();

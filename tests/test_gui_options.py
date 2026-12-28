@@ -37,6 +37,39 @@ class GuiOptionsTests(unittest.TestCase):
         self.window.deleteLater()
         self.qt.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
 
+    def test_compatibility_columns_exclude_selected_effects(self):
+        from pytome.effects import Effects
+
+        tab = self.window._option_listeners[2]
+        for effect in (Effects.Healing, Effects.Frost):
+            tab.checkbox_map[tab.ordered_effects.index(effect)].click()
+        highlighted = {effect for effect, label in zip(tab.ordered_effects, tab.top_icon_labels) if label.styleSheet()}
+        self.assertEqual(len(highlighted), 12)
+        self.assertIn(Effects.Light, highlighted)
+        self.assertNotIn(Effects.Frost, highlighted)
+
+    def test_profit_tab_displays_separate_offer_and_settlement(self):
+        tab = self.window._option_listeners[1]
+        tab.profit_difficulty.setCurrentText("Classic")
+        tab.profit_recipe_effects.setText("Fire:2")
+        tab.profit_required_effects.setText("Fire")
+        for field in (tab.profit_trading, tab.profit_potion_promotion, tab.profit_sold_yesterday, tab.profit_popularity):
+            field.setText("0")
+        with patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            tab._calculate_profit()
+            warning.assert_not_called()
+        self.assertIn("42.7500 G", tab.profit_output.text())
+        self.assertIn("42 G", tab.profit_output.text())
+        tab.profit_base.setCurrentText("Water")
+        tab.profit_exclude_ingredient.setCurrentIndex(0)
+        tab.apply_options()
+        self.assertEqual(tab.profit_base.currentData(), "Water")
+        self.assertFalse(tab.profit_not_base.currentData())
+        with patch.object(QtWidgets.QMessageBox, "warning") as warning:
+            tab._calculate_profit()
+            warning.assert_not_called()
+        self.assertIn("128.2500 G", tab.profit_output.text())
+
     def test_continuous_changes_save_and_refresh_once(self):
         with patch.object(self.window, "_save_options_to_file") as save, \
              patch.object(self.query, "apply_options", wraps=self.query.apply_options) as refresh:

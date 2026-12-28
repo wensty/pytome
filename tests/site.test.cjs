@@ -3,21 +3,70 @@ const assert = require("node:assert/strict");
 require("../build/site/data.js");
 require("../build/site/logic.js");
 const { calculate, initial, filterRequests } = Alchemy;
-test("V3.1 revenue, pricing, five-bottle ingredient rounding and requests", () => {
+test("compatible additions are the directed intersection, excluding all mains", () => {
+  const relation = (mains, id) => Alchemy.relation(TOME.compatibility, mains, id);
+  assert.equal(relation([], 5), -1);
+  assert.equal(relation([0], 2), 1);
+  assert.equal(relation([2], 0), 0);
+  assert.equal(relation([0, 2], 2), -1);
+  assert.equal(relation([0, 2], 4), 0);
+  assert.equal(relation([0, 2], 5), 1);
+  assert.equal(relation([0, 2, 17], 5), 0);
+  assert.equal(relation([40], 5), 1);
+});
+test("single sale, batch discount ties, ingredient purchase and requests", () => {
   const recipe = initial();
   const r = calculate(TOME, recipe);
   assert.deepEqual([r.customer, r.merchant, r.full, r.half], [25, 5, 78, 39]);
   Object.assign(recipe, { bulk: 7, trade: 20, promo: 5, sell: 2, demand: 2 });
   const batch = calculate(TOME, recipe);
-  assert.equal(batch.full, 24);
+  assert.equal(batch.full, 116 / 5);
+  assert.equal(batch.half, 58 / 5);
   assert.equal(batch.merchant, 15);
-  assert.equal(batch.customer, 62);
+  assert.equal(batch.customer, 62.5);
   recipe.extras = [{ kind: "dull" }, { kind: "main", value: 25 }, { kind: "strong" }];
-  assert.equal(calculate(TOME, recipe).customer, 281);
+  assert.equal(calculate(TOME, recipe).customer, 281.25);
   recipe.items.push({ id: 60, qty: 425 });
-  assert.equal(calculate(TOME, recipe).customer, 187);
-  recipe.model = "python";
   assert.equal(calculate(TOME, recipe).customer, 187.5);
+  // At level 2, 5 x 1.25 saved rounds to 6. The purchase covers 19 units.
+  recipe.items = [{ id: 25, qty: 5 }];
+  recipe.bulk = 2;
+  assert.equal(calculate(TOME, recipe).full, Math.ceil(19 * 38.6) / 5);
+  recipe.items = [{ id: 25, qty: 3 }];
+  assert.equal(calculate(TOME, recipe).full, Math.ceil(11 * 38.6) / 5);
+});
+test("base price floors once before multiplying the offer", () => {
+  const p = initial();
+  p.effects = [{ id: 3, tier: 2, want: true }];
+  const single = calculate(TOME, p);
+  assert.equal(single.customerBase, 171);
+  assert.equal(single.customer, 42.75);
+  p.effects.push({ id: 7, tier: 2, want: true });
+  assert.equal(calculate(TOME, p).customerBase, 476);
+});
+test("trade level, popularity, yesterday's sales and buyer-specific modifiers", () => {
+  const p = { ...initial(), trade: 10 };
+  const r = calculate(TOME, p);
+  assert.equal(r.customer, 33.333335876464844);
+  assert.equal(r.merchant, 6.6666669845581055);
+  assert.equal(r.full, 58);
+  Object.assign(p, { trade: 0, popular: 2, demand: 2, soldYesterday: 5 });
+  assert.ok(Math.abs(calculate(TOME, p).customer - 30) < 1e-5);
+  Object.assign(p, { difficulty: 0, extras: [{ kind: "exclude", value: 0 }] });
+  assert.ok(Math.abs(calculate(TOME, p).customer - 90) < 1e-5);
+  assert.equal(calculate(TOME, p).merchant, 5);
+  Object.assign(p, {
+    trade: 3,
+    difficulty: 1,
+    popular: 16,
+    talent: 3,
+    promo: 5,
+    sell: 2,
+    soldYesterday: 18,
+    extras: [],
+  });
+  assert.equal(calculate(TOME, p).customer, 60.81080627441406);
+  assert.equal(calculate(TOME, p).merchant, 8.108107566833496);
 });
 test("directional penalties, wanted effects and tier bonuses", () => {
   const p = initial();
@@ -31,7 +80,7 @@ test("directional penalties, wanted effects and tier bonuses", () => {
     result.rated.map((e) => e.effective),
     [1, 2]
   );
-  assert.equal(result.customer, 35);
+  assert.equal(result.customer, 52.5);
   assert.equal(result.merchant, 9);
   p.effects[1].tier = 1;
   assert.equal(calculate(TOME, p).accepted, false);

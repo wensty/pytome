@@ -139,7 +139,7 @@ class ExcludeIngredient(Requirements):
 
     @property
     def mult(self) -> float:
-        return 1.0
+        return 1.5
 
 
 class IsCertainBase(Requirements):

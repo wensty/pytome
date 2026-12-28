@@ -563,6 +563,37 @@ dialog .search {
   justify-content: flex-start;
   padding: 8px;
 }
+.choices > strong,
+.choices .empty {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+}
+.choices .on,
+.matrix th .match {
+  background: #dbe9d0;
+  border-color: var(--teal);
+}
+.choices .on::after {
+  content: "✓";
+  color: var(--teal);
+  margin-left: auto;
+}
+.selection {
+  margin-top: 16px;
+}
+.effect-type {
+  display: grid;
+  grid-template-columns: 7em 1fr;
+  margin-top: 13px;
+}
+.effect-type .chips {
+  margin: 0;
+}
+.effect-type strong {
+  color: var(--soft);
+  padding-top: 7px;
+  font-size: 13px;
+}
 .choices .pic {
   width: 36px;
   height: 36px;
@@ -656,10 +687,20 @@ dialog .search {
 .empty {
   padding: 20px;
 }
+:root,
+.affinity {
+  scrollbar-gutter: stable;
+}
 .table {
   overflow: auto;
   max-height: 72vh;
   margin: 14px 0;
+}
+@supports not (scrollbar-gutter: stable) {
+  :root,
+  .table.affinity {
+    overflow-y: scroll;
+  }
 }
 table {
   border-spacing: 0;
@@ -739,6 +780,10 @@ tbody tr:hover > th {
   width: 25px;
   height: 25px;
   vertical-align: middle;
+}
+.matrix th .match {
+  display: block;
+  box-shadow: inset 0 -3px var(--teal);
 }
 .matrix .v1 {
   color: #245b44;
@@ -852,6 +897,13 @@ progress {
   }
 }
 @media (max-width: 740px) {
+  .effect-type {
+    display: block;
+  }
+  .effect-type strong:not(:empty) {
+    display: block;
+    padding: 0 0 6px;
+  }
   main {
     padding-inline: 14px;
   }
@@ -943,10 +995,6 @@ progress {
   }
   .still {
     width: 24%;
-  }
-  .still svg {
-    width: 116%;
-    margin-left: -16%;
   }
   .row {
     gap: 4px;

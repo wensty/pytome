@@ -4,7 +4,7 @@ from unittest.mock import patch
 from _support import recipe
 from pytome.effects import Compatibility, Effects, PotionBases
 from pytome.ingredients import Ingredients, Salts, set_salty_skirt_gold_per_grain, set_salty_skirt_material_scalar_per_grain
-from pytome.profit import Difficulty, ProfitStat, calculate_profit
+from pytome.profit import Difficulty, ProfitStat, calculate_profit, settle_deal
 from pytome import requirements as req
 from pytome.recipe_metrics import recipe_material_unit_total, recipe_preset_gold_total, scaled_per_product_unit
 from pytome.recipe_database import get_recipe_hash
@@ -116,9 +116,42 @@ class ProfitTests(unittest.TestCase):
     def test_difficulty_and_popularity_boundaries(self):
         for difficulty, expected in [(Difficulty.Explorer, 0.5), (Difficulty.Classic, 0.25), (Difficulty.Grandmaster, 0.1), (Difficulty.Suffering, 0.025)]:
             self.assertAlmostEqual(ProfitStat(difficulty).mult_customers, expected)
-        self.assertAlmostEqual(ProfitStat(popularity=15)._mult_popularity, 1.6)
-        self.assertAlmostEqual(ProfitStat(popularity=16)._mult_popularity, 1.61)
+        for level, expected in [(1, 1), (2, 1.1), (15, 1.6), (16, 1.61)]:
+            self.assertAlmostEqual(ProfitStat(popularity=level)._mult_popularity, expected, places=6)
         self.assertTrue(ProfitStat.fully_talented_stat().is_valid)
+
+    def test_floor_base_once_and_settle_the_net_deal(self):
+        stats = ProfitStat(Difficulty.Classic)
+        fire = recipe(effects={"Fire": 2})
+        self.assertEqual(fire.base_price([Effects.Fire, Effects.Fire]), 171)
+        self.assertEqual(recipe(effects={"Fire": 2, "Explosion": 2}).base_price(), 476)
+        offer = calculate_profit(fire, stats, required_effects=[Effects.Fire])
+        self.assertEqual(offer, 42.75)
+        self.assertEqual(settle_deal(offer), 42)
+        self.assertEqual(settle_deal(offer * 2, 86), -1)
+        # The single-precision seller bonus puts this just below 40.
+        stats = ProfitStat(Difficulty.Classic, talented_potion_seller=60)
+        self.assertEqual(settle_deal(calculate_profit(recipe(), stats, required_effects=[Effects.Healing])), 39)
+
+    def test_trade_and_yesterdays_sales(self):
+        r = recipe()
+        stats = ProfitStat(Difficulty.Classic, trading=10)
+        self.assertEqual(calculate_profit(r, stats, required_effects=[Effects.Healing]), 33.333335876464844)
+        self.assertEqual(calculate_profit(r, stats), 6.6666669845581055)
+        stats = ProfitStat(
+            Difficulty.Classic, trading=3, popularity=16, talented_potion_seller=3, potion_promotion=5,
+            sell_potions_to_merchant=2, great_potion_demand=2, potions_sold_yesterday=18,
+        )
+        self.assertEqual(calculate_profit(r, stats, required_effects=[Effects.Healing]), 60.81080627441406)
+        self.assertEqual(calculate_profit(r, stats), 8.108107566833496)
+
+    def test_quality_uses_original_tiers_and_exclusion_is_rewarded(self):
+        stats = ProfitStat(Difficulty.Classic)
+        r = recipe(effects={"Healing": 1, "Frost": 3})
+        wanted = [Effects.Frost]
+        self.assertEqual(calculate_profit(r, stats, required_effects=wanted, requests=[req.StrongRecipe(wanted)]), 52.5)
+        self.assertEqual(calculate_profit(r, stats, required_effects=wanted, requests=[req.WeakRecipe(wanted)]), 35)
+        self.assertEqual(calculate_profit(r, stats, required_effects=wanted, requests=[req.ExcludeIngredient(Ingredients.Windbloom)]), 52.5)
 
 
 class MetricTests(unittest.TestCase):
