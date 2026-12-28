@@ -1,5 +1,7 @@
 # pyTome
 
+[Open the bilingual tools on GitHub Pages](https://wensty.github.io/pytome/) · [Site build and data notes](web/README.md)
+
 This is a python tome for Potion Craft. Currently support:
 
 - recipe filtering.

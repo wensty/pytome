@@ -31,25 +31,33 @@ const storage = {
 let en = storage.get("en", !navigator.language.toLowerCase().startsWith("zh"));
 const t = (zh, eng) => (en ? eng : zh);
 const zh =
-  "治疗 中毒 冰霜 火焰 力量 疯长 法力 爆炸 灵巧 加速 石肤 睡眠 防毒 光明 闪电 胶着 恶臭 减速 润滑 香气 酸 魅惑 防酸 防冻 防火 防电 狂怒 诅咒 透视 回春 恐忧 性欲 隐形 巨化 幻觉 缩小 悬浮 灵感 反魔法 幸运 死灵术".split(
+  "治疗 中毒 冰霜 火焰 力量 疯长 法力 爆炸 灵巧 加速 石肤 睡眠 防毒 光 闪电 胶着 恶臭 减速 润滑 香气 酸 魅惑 防酸 防冻 防火 防电 狂怒 诅咒 透视 回春 恐忧 性欲 隐形 巨化 幻觉 缩小 悬浮 灵感 反魔法 幸运 死灵术".split(
     " "
   );
 const alt = {
   0: "恢复 疗伤",
-  4: "力量",
-  5: "生长",
+  4: "强效",
+  5: "生长 狂野生长",
   6: "魔力",
-  9: "加速",
+  9: "迅捷",
   11: "沉睡",
-  13: "照明",
+  12: "毒素防护",
+  13: "照明 光明",
   16: "臭味",
-  19: "香气",
-  20: "酸液",
-  29: "青春",
-  31: "欲望",
+  18: "滑溜",
+  19: "芬芳",
+  20: "酸液 强酸",
+  22: "强酸防护",
+  23: "冰霜防护",
+  24: "火焰防护",
+  25: "闪电防护",
+  28: "魔法视野",
+  29: "青春 返老还童",
+  30: "恐惧",
+  31: "欲望 情欲",
   33: "变大",
-  36: "飞行",
-  40: "死灵术",
+  36: "飞行 漂浮",
+  40: "死灵法术",
 };
 const ez = "风 魔法 水 生命 土 死亡 火 爆炸".split(" ");
 const salts = "虚无之盐 月之盐 日之盐 生命之盐 贤者之盐".split(" ");
@@ -116,7 +124,7 @@ const pages = {
   ],
   path: [
     "炼金术士之路",
-    "The Alchemist’s Path",
+    "The Alchemist's Path",
     "逐章记录主线进度。勾选状态只保存在当前浏览器。",
     "Track your progress by chapter. Checks stay in this browser.",
   ],
@@ -460,7 +468,7 @@ function requests(f) {
       .map((r) => {
         const meta = merchant ? r.group + " · " + r.number : r.name;
         const karma = r.karma == null ? t("未记录", "Unknown") : r.karma > 0 ? "+" + r.karma : r.karma;
-        return `<article class="request box"><div class="line"><strong>${esc(meta)}</strong>${merchant ? `<small>${r.name}</small>` : `<span class="badge ${r.karma < 0 ? "red" : ""}">${t("声望", "Karma")} ${karma}</span>`}</div>
+        return `<article class="request box"><div class="line"><strong>${esc(meta)}</strong>${merchant ? `<small>${esc(r.name)}</small>` : `<span class="badge ${r.karma < 0 ? "red" : ""}">${t("声望", "Karma")} ${karma}</span>`}</div>
  <p>${esc(r.text || t("原表未记录对白", "Dialogue not recorded"))}</p>
  ${r.alternate ? `<details><summary>${t("另一版对白", "Alternate text")}</summary><p>${esc(r.alternate)}</p></details>` : ""}
  <div class="chips">${r.effects.map((id) => button("use", chip(id) + " ↗", id)).join("")}</div></article>`;
