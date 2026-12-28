@@ -1,0 +1,10 @@
+[
+  {"name": "Air", "color": "#B9C2CF"},
+  {"name": "Magic", "color": "#DBBDFD"},
+  {"name": "Water", "color": "#8BB5FD"},
+  {"name": "Life", "color": "#61A25E"},
+  {"name": "Earth", "color": "#BEAA93"},
+  {"name": "Death", "color": "#B7CD65"},
+  {"name": "Fire", "color": "#CA9561"},
+  {"name": "Explosion", "color": "#CB6673"}
+]

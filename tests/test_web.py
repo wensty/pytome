@@ -1,14 +1,27 @@
 """Checks on the published V3.1 reference data. No network access required."""
 import unittest
 
-import _support  # noqa: F401  isolate workbook-derived caches
-from tools.build_site import export
+from tools.build_site import load_data
 
 
 class SiteDataTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.data = export()
+        cls.data = load_data()
+
+    def test_reference_tables_share_valid_indices(self):
+        effects, items = self.data["effects"], self.data["items"]
+        self.assertEqual((len(effects), len(items), len(self.data["elements"])), (41, 63, 8))
+        self.assertEqual(len(self.data["compatibility"]), len(effects))
+        for i, row in enumerate(self.data["compatibility"]):
+            self.assertEqual(len(row), len(effects))
+            self.assertEqual(row[i], -1)
+            self.assertTrue(set(row) <= {-1, 0, 1})
+        for entry in self.data["customers"] + self.data["quests"]:
+            self.assertTrue(entry["effects"], entry["name"])
+            self.assertTrue(all(i in range(len(effects)) for i in entry["effects"]), entry["name"])
+        for item in items + effects:
+            self.assertGreater(item["price"], 0, item["name"])
 
     def test_inventory_and_prices(self):
         stock = self.data["stock"]

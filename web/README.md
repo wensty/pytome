@@ -2,7 +2,9 @@
 
 [Open the tools](https://wensty.github.io/pytome/). Choose English or 简体中文 in the header. Names and dialogue are taken from the community’s Alchemist’s Tome V3.1. The app runs entirely in the browser. Language and chapter checks use local storage.
 
-After installing pyTome and fetching the LFS workbook, run these commands from the repository root with Node 22 available.
+The seven tools use the reviewed V3.1 tables in [data/](data/) and the shared PNG icons. Updating the recipe workbook, desktop prices or solver results leaves the published data unchanged. GitHub Pages builds without Git LFS or the desktop package.
+
+Run these commands from the repository root with Python 3.10+ and Node 22.
 
 ```sh
 python -m tools.build_site
@@ -29,4 +31,8 @@ Open `build/site/index.html` locally. You can also serve the folder over HTTP. T
 | [Merchant quests](https://wensty.github.io/pytome/#quests) | Repeated dialogue is collapsed. Distinct transcriptions remain available. |
 | [Chapters](https://wensty.github.io/pytome/#path) | Progress is browser-local. Totals omit missing XP amounts. |
 
-The exporter is specific to V3.1. Check drawing headers, names, table sizes and prices when replacing the workbook. No spreadsheet credentials, live queries, or solver service are used.
+## Updating reference data
+
+Edit the relevant JSON table directly for small corrections. Keep the order of effects, items and elements stable. Other tables, icons and Chinese search aliases refer to them by index. Calculator prices come from `items.json` and `effects.json`, including the fixed salt estimates.
+
+For a deliberate refresh from the full V3.1 workbook, install pyTome and fetch the LFS snapshot first. Run `python -m tools.export_site_data` to write a candidate set to `build/site-data/`. Compare it to `web/data/`, apply only the intended changes, and rerun the checks above. The exporter expects the V3.1 worksheet layout. No scheduled refresh or spreadsheet credentials are required.
