@@ -1,0 +1,87 @@
+name: Tome sheet preview
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Recalculate even when a matching preview is available
+        type: boolean
+        default: true
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/sheet-preview.yml"
+      - "pyproject.toml"
+      - "src/pytome/*.py"
+      - "src/pytome/data/**"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tome-sheet-preview-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          lfs: false
+          persist-credentials: false
+
+      - name: Check for an existing preview before downloading the snapshot
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        shell: bash
+        run: |
+          # Git stores the LFS pointer, including the snapshot's content digest.
+          key=$(git ls-files -s -- .github/workflows/sheet-preview.yml pyproject.toml \
+            ':(glob)src/pytome/*.py' src/pytome/data | sha256sum | cut -c1-20)
+          name="tome-preview-$key"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          if [[ "$FORCE" != true && "$GITHUB_REF" == refs/heads/main ]]; then
+            previous=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name" \
+              --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main"
+              and .workflow_run.head_repository_id == .workflow_run.repository_id)][0].workflow_run.id // empty')
+            if [[ -n "$previous" ]]; then
+              result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$previous" --jq '.path + " " + .conclusion')
+              if [[ "$result" == ".github/workflows/sheet-preview.yml success" ]]; then
+                echo "Unchanged inputs. [Open the existing preview]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$previous)." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            fi
+          fi
+          echo "build=true" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch the LFS workbook
+        if: steps.check.outputs.build == 'true'
+        run: git lfs pull --include="src/pytome/data/tome.xlsx"
+      - uses: actions/setup-python@v5
+        if: steps.check.outputs.build == 'true'
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install pyTome and SCIP
+        if: steps.check.outputs.build == 'true'
+        run: python -m pip install -e .
+      - name: Solve both objectives and validate the preview
+        if: steps.check.outputs.build == 'true'
+        run: |
+          python -m pytome.sheet_preview --output build/preview
+          cat build/preview/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: steps.check.outputs.build == 'true'
+        with:
+          name: ${{ steps.check.outputs.name }}
+          path: build/preview/
+          if-no-files-found: error
+          retention-days: 30

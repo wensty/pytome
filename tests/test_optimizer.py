@@ -83,6 +83,10 @@ class OptimizerTests(DatabaseTestCase):
                         cached = opt.build_salty_skirt_report(self.db, max_iterations=3, objective=objective)
                     self.assertTrue(cached.from_cache)
                     self.assertEqual(cached.per_salt_optima, report.per_salt_optima)
+                    if objective == "price":
+                        with patch.object(opt, "ingredient_objective_weights", return_value=(1.0,) * NUMBER_OF_INGREDIENTS):
+                            self.assertIsNone(opt._load_cached_report(
+                                self.db, opt._requirements_signature(requirements), 3, objective))
                     add_recipe(recipe(effects={"Fire": 3}, hidden=True), self.db)
                     sig = opt._requirements_signature(requirements)
                     # Ensure the database changes even when the duplicate recipe was already added.
@@ -99,6 +103,21 @@ class OptimizerTests(DatabaseTestCase):
         self.assertNotEqual(opt.cache_path(self.db, "price"), opt.cache_path(self.db, "materials"))
         with self.assertRaises(ValueError):
             opt.normalize_objective("missing")
+
+    def test_in_memory_solve_uses_workbook_prices_and_skips_hidden(self):
+        visible = recipe(ingredients={"Lifeleaf": 2})
+        hidden = recipe(ingredients={"Lifeleaf": 1}, hidden=True)
+        requirements = {salt: [LegendaryComponent("test", Potion.from_name(Healing=1))] for salt in Salts}
+        with patch.object(opt, "_build_requirement_pool", return_value=requirements):
+            material = opt.solve_salt_recipes([hidden, visible])
+            price = opt.solve_salt_recipes([hidden, visible], ingredient_prices=[7] * NUMBER_OF_INGREDIENTS)
+        for salt in Salts:
+            self.assertEqual(material.order_vectors[salt].choices[0].recipe, visible)
+            self.assertAlmostEqual(price.per_salt_optima[salt].ingredient_cost_per_unit,
+                                   7 * material.per_salt_optima[salt].ingredient_cost_per_unit)
+        for bad in ([1], [0] * NUMBER_OF_INGREDIENTS, [float("nan")] * NUMBER_OF_INGREDIENTS):
+            with self.assertRaises(ValueError):
+                opt.solve_salt_recipes([visible], ingredient_prices=bad)
 
     def test_missing_candidate_reports_error(self):
         with self.assertRaisesRegex(ValueError, "No recipe"):

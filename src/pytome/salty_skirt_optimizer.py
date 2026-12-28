@@ -4,7 +4,7 @@ import gzip
 import pickle
 from collections.abc import Iterable
 from dataclasses import dataclass
-from math import ceil
+from math import ceil, isfinite
 from pathlib import Path
 from typing import Any
 
@@ -345,6 +345,8 @@ def _load_cached_report(
         schema = payload.get("schema")
         if schema != CACHE_SCHEMA or payload.get("objective") != mode:
             return None
+        if mode == OBJECTIVE_PRICE and payload.get("ingredient_prices") != ingredient_objective_weights(mode):
+            return None
         if payload.get("db_mtime_ns") != db_path.stat().st_mtime_ns:
             return None
         if payload.get("db_size") != db_path.stat().st_size:
@@ -379,6 +381,8 @@ def _save_cached_report(
         "max_iterations": max_iterations,
         "report": _report_with_objective(report, mode, from_cache=False),
     }
+    if mode == OBJECTIVE_PRICE:
+        payload["ingredient_prices"] = ingredient_objective_weights(mode)
     with gzip.open(path, "wb") as f:
         pickle.dump(payload, f)
 
@@ -390,6 +394,7 @@ def _iterative_joint_vectors(
     weights: tuple[float, ...],
     max_iter: int | None = None,
     tol: float = 1e-4,
+    require_convergence: bool = False,
 ) -> tuple[dict[Salts, SaltOrderVector], dict[Salts, float], int]:
     prices = dict(initial_prices)
     vectors: dict[Salts, SaltOrderVector] = {}
@@ -412,6 +417,8 @@ def _iterative_joint_vectors(
         if diff <= tol:
             break
         if max_iter is not None and iterations >= max_iter:
+            if require_convergence:
+                raise RuntimeError(f"Salt prices did not converge in {iterations} iterations (delta {diff:g}).")
             break
     return vectors, prices, iterations
 
@@ -526,26 +533,7 @@ def build_salty_skirt_report(
         )
         if cached is not None:
             return cached
-    recipes = [recipe for recipe in load_recipes(db_path=db_path) if not bool(recipe.hidden)]
-    candidate_pool = _build_candidate_pool(recipes, requirement_pool)
-    initial_vectors = _initial_order_vectors(candidate_pool, requirement_pool, weights)
-    initial_prices = _initial_salt_prices(initial_vectors)
-    vectors, eq_prices, iteration_count = _iterative_joint_vectors(
-        candidate_pool,
-        requirement_pool,
-        initial_prices=initial_prices,
-        weights=weights,
-        max_iter=max_iterations,
-    )
-    per_salt_optima = {salt: solve_for_target_salt(vectors, salt) for salt in Salts}
-    report = SaltySkirtReport(
-        order_vectors=vectors,
-        per_salt_optima=per_salt_optima,
-        equilibrium_salt_prices=dict(eq_prices),
-        iteration_count=iteration_count,
-        from_cache=False,
-        objective=mode,
-    )
+    report = _solve_recipes(load_recipes(db_path=db_path), requirement_pool, mode, weights, max_iterations)
     _save_cached_report(
         db_path=db_path,
         requirement_sig=requirement_sig,
@@ -554,6 +542,48 @@ def build_salty_skirt_report(
         objective=mode,
     )
     return report
+
+
+def solve_salt_recipes(
+    recipes: Iterable[Recipe], *, ingredient_prices: Iterable[float] | None = None,
+    max_iterations: int = 10,
+) -> SaltySkirtReport:
+    """Solve a workbook in memory without reading or writing the desktop database or cache."""
+    if max_iterations < 1:
+        raise ValueError("Expected a positive iteration limit")
+    if ingredient_prices is None:
+        mode = OBJECTIVE_MATERIALS
+        weights = ingredient_objective_weights(mode)
+    else:
+        mode = OBJECTIVE_PRICE
+        weights = tuple(float(price) for price in ingredient_prices)
+        if len(weights) != NUMBER_OF_INGREDIENTS or any(not isfinite(w) or w <= 0 for w in weights):
+            raise ValueError("Expected one positive price per ingredient")
+    return _solve_recipes(recipes, _build_requirement_pool(), mode, weights, max_iterations,
+                          require_convergence=True)
+
+
+def _solve_recipes(recipes, requirement_pool, mode, weights, max_iterations, *, require_convergence=False):
+    candidate_pool = _build_candidate_pool((recipe for recipe in recipes if not recipe.hidden), requirement_pool)
+    initial_vectors = _initial_order_vectors(candidate_pool, requirement_pool, weights)
+    initial_prices = _initial_salt_prices(initial_vectors)
+    vectors, eq_prices, iteration_count = _iterative_joint_vectors(
+        candidate_pool,
+        requirement_pool,
+        initial_prices=initial_prices,
+        weights=weights,
+        max_iter=max_iterations,
+        require_convergence=require_convergence,
+    )
+    per_salt_optima = {salt: solve_for_target_salt(vectors, salt) for salt in Salts}
+    return SaltySkirtReport(
+        order_vectors=vectors,
+        per_salt_optima=per_salt_optima,
+        equilibrium_salt_prices=dict(eq_prices),
+        iteration_count=iteration_count,
+        from_cache=False,
+        objective=mode,
+    )
 
 
 def ingredient_material_scalar_per_grain_from_report(report: SaltySkirtReport) -> list[float]:

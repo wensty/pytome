@@ -34,10 +34,10 @@ from .recipes import (
     SaltGrainList,
     Salts,
 )
+from .tome_rules import title, withdrawn
 from .utility import SheetImageLoader
 
 # Numerical = Union[int, float]
-Correction = {"Stentch": "Stench", "Rejuvination": "Rejuvenation"}
 _PLOTTER_BASE_BY_LC = {"water": PotionBases.Water, "oil": PotionBases.Oil, "wine": PotionBases.Wine}
 
 # URL-safe base64 + optional padding / percent-encoding (plotter ?data= payload)
@@ -169,7 +169,7 @@ def read_tome_recipes(tome_path: str | Path | None = None):
         row += 1
         recipe_title = tome_recipe_dump.cell(row, 1).value
         if recipe_title is not None:
-            recipe_title = str(recipe_title)
+            recipe_title = title(str(recipe_title))
             legendary_pattern = re.compile(r"^([a-zA-Z]*) ([a-zA-Z]*)-(\d*)('?)$")
             single_effect_pattern = re.compile(r"^([a-zA-z]*) ?((?:[a-zA-z]*)?)('?)$")
             legendary_match = re.match(legendary_pattern, recipe_title)
@@ -177,8 +177,6 @@ def read_tome_recipes(tome_path: str | Path | None = None):
                 groups = legendary_match.groups()
                 key = f"{groups[0]}{groups[1]}_{groups[2]}"
                 # print(key)
-                if key in Correction:
-                    key = Correction[key]
                 potion = Legendary.__dict__[key]
                 # Only the explicit special marker denotes hidden recipes.
                 hidden = bool(groups[3])
@@ -187,7 +185,6 @@ def read_tome_recipes(tome_path: str | Path | None = None):
                 if single_effect_match is not None:
                     groups = single_effect_match.groups()
                     key = "".join([groups[0], groups[1]])
-                    key = Correction.get(key, key)
                     tier = tome_recipe_dump.cell(row, 2).value
                     if isinstance(tier, int | float):
                         tier = int(tier)
@@ -219,6 +216,9 @@ def read_tome_recipes(tome_path: str | Path | None = None):
 
             ingredient_num_list = IngredientNumList(to_int(tome_recipe_dump.cell(row, col).value) for col in range(20, 78))
             salt_grain_list = SaltGrainList(to_int(tome_recipe_dump.cell(row, col).value) for col in range(78, 83))
+            if withdrawn(recipe_title, tome_recipe_dump.cell(row, 2).value, base_title,
+                         (*ingredient_num_list, *salt_grain_list)):
+                continue
             plotter_link = tome_recipe_dump.cell(row, 84).value
             plotter_link = str(plotter_link) if plotter_link else ""
             discord_link = tome_recipe_dump.cell(row, 17).hyperlink

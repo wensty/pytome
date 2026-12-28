@@ -34,6 +34,7 @@ from ..recipes import (
     DullLowlanderStatus,
     LinkType,
     Recipe,
+    infer_dull_lowlander_recipes as _infer_dull_lowlander_recipes,
 )
 from .icons import IconCache
 from .shared import _format_count, _format_recipe
@@ -74,54 +75,6 @@ def _clockwise_angle_rank(base: PotionBases, effect: Effects) -> float:
         return 10_000.0
     theta = math.degrees(math.atan2(pos.y, pos.x))
     return (112.5 - theta) % 360.0
-
-
-def _infer_dull_lowlander_recipes(recipes: list[Recipe]) -> dict[tuple[PotionBases, Effects, Ingredients], Recipe]:
-    # Single-pass selection over filtered candidates:
-    # key=(base, effect, ingredient) -> (recipe, effect_tier, effect_count, ingredient_amount)
-    selected: dict[tuple[PotionBases, Effects, Ingredients], tuple[Recipe, int, int, float]] = {}
-    for recipe in recipes:
-        if recipe.base not in (PotionBases.Water, PotionBases.Oil, PotionBases.Wine):
-            continue
-        if any(value != 0 for value in recipe.salt_grain_list):
-            continue
-
-        ingredient_idx = -1
-        ingredient_amount = 0
-        ingredient_count = 0
-        for idx, amount in enumerate(recipe.ingredient_num_list):
-            if amount > 0:
-                ingredient_idx = idx
-                ingredient_amount = amount
-                ingredient_count += 1
-                if ingredient_count > 1:
-                    break
-        if ingredient_count != 1 or ingredient_idx < 0:
-            continue
-        ingredient = Ingredients(ingredient_idx)
-
-        nonzero_effect_indices: list[int] = []
-        for idx, tier in enumerate(recipe.effect_tier_list):
-            if tier > 0:
-                nonzero_effect_indices.append(idx)
-        if not nonzero_effect_indices:
-            continue
-        effect_count = len(nonzero_effect_indices)
-
-        for effect_idx in nonzero_effect_indices:
-            effect = Effects(effect_idx)
-            effect_tier = int(recipe.effect_tier_list[effect_idx])
-            key = (recipe.base, effect, ingredient)
-            current = selected.get(key)
-            if current is None:
-                selected[key] = (recipe, effect_tier, effect_count, ingredient_amount)
-                continue
-            _current_recipe, current_tier, current_effect_count, current_amount = current
-            recipe_rank = (effect_tier, -effect_count, -ingredient_amount)
-            current_rank = (current_tier, -current_effect_count, -current_amount)
-            if recipe_rank > current_rank:
-                selected[key] = (recipe, effect_tier, effect_count, ingredient_amount)
-    return {key: value[0] for key, value in selected.items()}
 
 
 def _build_cells_from_db(

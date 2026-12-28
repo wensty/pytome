@@ -147,6 +147,29 @@ class Recipe:
         return _base_price // 10
 
 
+def infer_dull_lowlander_recipes(
+    recipes: Iterable[Recipe],
+) -> dict[tuple[PotionBases, Effects, Ingredients], Recipe]:
+    """Select a salt-free recipe by tier, then fewer side effects, then lower quantity."""
+    selected = {}
+    ranks = {}
+    for recipe in recipes:
+        if recipe.base == PotionBases.Unknown or any(recipe.salt_grain_list):
+            continue
+        herbs = [i for i, count in enumerate(recipe.ingredient_num_list) if count > 0]
+        if len(herbs) != 1:
+            continue
+        ingredient = Ingredients(herbs[0])
+        effects = [i for i, tier in enumerate(recipe.effect_tier_list) if tier > 0]
+        for idx in effects:
+            key = recipe.base, Effects(idx), ingredient
+            rank = (recipe.effect_tier_list[idx], -len(effects), -recipe.ingredient_num_list[ingredient])
+            if key not in ranks or rank > ranks[key]:
+                selected[key] = recipe
+                ranks[key] = rank
+    return selected
+
+
 class CommentType(IntEnum):
     Other = 0
     Plotter = 1
