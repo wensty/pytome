@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from importlib.metadata import version
 from math import isclose, isfinite
 from pathlib import Path
 from time import perf_counter
@@ -161,11 +162,13 @@ def generate(output: Path):
         for label, salt, _, idx, _, effects, base, _ in book["炼盐选方"].iter_rows(min_row=2, values_only=True)
         if base == PotionBases.Unknown.base_name
     ]
+    solver = f"PySCIPOpt {version('pyscipopt')}"
     summary = [
         "## 大典快照试算", "",
         f"可用配方 {len(recipes)} 条，隐藏 {len(source) - len(recipes)} 条。投稿未参与计算，未写入 Google 表格。",
         f"无盐单材 {counts['无盐单材']} 条。{unknown} 条配方的基底未知，保留参与炼盐，排除在单材表外。",
         f"批量酿造 {BATCH_PRODUCTION_RATE} 瓶，用料系数 {BATCH_PRODUCTION_COST_RATE}，盐产量倍率 {SALT_MASTERY_MULT}。",
+        f"求解环境为 {solver}。多套方案并列最优时，不同环境可能选用不同配方。",
         "", "| 盐 | 金币 / 粒 | 素材 / 粒 |", "| --- | ---: | ---: |",
         *(f"| {s.salt_name} | {runs['price']['per_grain'][s.name]:.8f} | "
           f"{runs['materials']['per_grain'][s.name]:.8f} |" for s in Salts),
@@ -174,7 +177,7 @@ def generate(output: Path):
     ]
     if review:
         summary.extend(["", "### 选方中待核对的基底", "", *(f"- {item}" for item in review)])
-    result = json.dumps({"rows": counts, "unknown_base": unknown, "review": review, "runs": runs},
+    result = json.dumps({"solver": solver, "rows": counts, "unknown_base": unknown, "review": review, "runs": runs},
                         ensure_ascii=False, allow_nan=False, indent=2)
     output.mkdir(parents=True, exist_ok=True)
     book.save(output / "tome-preview.xlsx")

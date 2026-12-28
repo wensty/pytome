@@ -64,7 +64,7 @@ jobs:
       - name: Fetch the LFS workbook
         if: steps.check.outputs.build == 'true'
         run: git lfs pull --include="src/pytome/data/tome.xlsx"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         if: steps.check.outputs.build == 'true'
         with:
           python-version: "3.12"
@@ -78,7 +78,7 @@ jobs:
         run: |
           python -m pytome.sheet_preview --output build/preview
           cat build/preview/summary.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.check.outputs.build == 'true'
         with:
           name: ${{ steps.check.outputs.name }}

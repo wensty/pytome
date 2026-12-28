@@ -64,6 +64,7 @@ class SheetPreviewTests(DatabaseTestCase):
         book = load_workbook(self.output / "tome-preview.xlsx", read_only=True)
         self.addCleanup(book.close)
         metadata = json.loads((self.output / "report.json").read_text(encoding="utf-8"))
+        self.assertTrue(metadata["solver"].startswith("PySCIPOpt "))
         self.assertEqual(metadata["rows"], {"盐价": 5, "配方成本": 2, "无盐单材": 2, "炼盐订单": 10, "炼盐选方": 10})
         self.assertEqual(set(metadata["runs"]), {"price", "materials"})
         for sheet in book:
