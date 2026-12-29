@@ -25,7 +25,7 @@ class RefreshTests(unittest.TestCase):
 
         def batch(*items):
             return _build_order_vector(Salts.Void, [
-                OrderRecipeChoice("test", tuple(item.effect_tier_list), item) for item in items
+                OrderRecipeChoice("test", tuple(first.effect_tier_list), item) for item in items
             ], weights)
 
         prior = ["first", "first", "old"]
@@ -35,6 +35,12 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(baseline, batch(first, first, old))
         updated = preserve_order(batch(other, other, new), prior, books, None, baseline=False)
         self.assertEqual(updated, batch(first, first, new))
+        # Two distinct published recipes share a rounded ingredient total.
+        # Restoring either slot in isolation changes that total.
+        variant = recipe(ingredients={"Windbloom": 1}, effects={"Healing": 3, "Poison": 1})
+        mixed = preserve_order(batch(other, other, new), ["first", "variant", "old"],
+                               {**books, "variant": variant}, None, baseline=False, added_ids=["new"])
+        self.assertEqual(mixed, batch(first, variant, new))
         with self.assertRaisesRegex(ValueError, "baseline"):
             preserve_order(batch(other, other, new), prior, books, None, baseline=True)
         prices = [Decimal("1.00")] * len(Ingredients)

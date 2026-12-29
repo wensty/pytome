@@ -83,6 +83,10 @@ def run_job(env, get, post, launch=subprocess.run):
         solver = "rerun" if summary.get("reranSolver") else "reused"
         message += (f" · Result tabs {len(counts)} · Result cells {sum(map(int, counts.values()))}"
                     f" · Batch solver {solver}")
+        if "changedSlots" in summary:
+            skirt, gold = map(int, summary["changedSlots"])
+            message += (f" · Salty Skirt {skirt} slots, {int(summary['addedColumns'])} new columns"
+                        f" · Salty X {gold} slots")
     return message
 
 

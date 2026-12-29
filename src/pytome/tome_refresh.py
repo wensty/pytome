@@ -47,7 +47,7 @@ def unpack(entry):
     return recipe
 
 
-def preserve_order(order, ids, by_id, prices, *, baseline):
+def preserve_order(order, ids, by_id, prices, *, baseline, added_ids=()):
     """Keep published slots only when the full rounded batch remains equivalent."""
     weights = tuple(prices) if prices else (1,) * len(order.ingredient_consumption)
     old = []
@@ -73,9 +73,14 @@ def preserve_order(order, ids, by_id, prices, *, baseline):
         return previous
     if baseline:
         raise ValueError("Published salt batch differs from the calculated baseline")
-    # A genuine improvement in one slot can coincide with a switch between
-    # tied recipes elsewhere. Repeated replacements must be rounded together.
-    for indices in changes.values():
+    # A solver can exchange ingredients between different slots. Restoring
+    # just one slot can violate the rounded optimum even when restoring the
+    # whole group is free. First keep only the newly selected submissions.
+    new_recipes = {by_id[uid] for uid in added_ids}
+    unrelated = [i for (_, new), indices in changes.items() if new not in new_recipes for i in indices]
+    for indices in [unrelated, *changes.values()]:
+        if not indices or all(order.choices[i].recipe == old[i].recipe for i in indices):
+            continue
         trial = list(order.choices)
         for i in indices:
             trial[i] = old[i]
@@ -85,7 +90,7 @@ def preserve_order(order, ids, by_id, prices, *, baseline):
     return order
 
 
-def solve(sources, prices, published=None, *, baseline=False):
+def solve(sources, prices, published=None, *, baseline=False, added_ids=()):
     ordered = sorted(sources, key=lambda r: (_effects(r.effect_tier_list), r.base,
                                             tuple(r.ingredient_num_list), tuple(r.salt_grain_list)))
     report = solve_salt_recipes(ordered, ingredient_prices=prices)
@@ -98,7 +103,7 @@ def solve(sources, prices, published=None, *, baseline=False):
     for salt in Salts:
         order = report.order_vectors[salt]
         if published is not None:
-            order = preserve_order(order, published[int(salt)], by_id, prices, baseline=baseline)
+            order = preserve_order(order, published[int(salt)], by_id, prices, baseline=baseline, added_ids=added_ids)
         slots = []
         for choice in order.choices:
             r = choice.recipe
@@ -122,7 +127,7 @@ def ranking_key(price, uid, current):
     return price, uid not in current, int(uid[3:])
 
 
-def calculate(entries, prices, rates, reuse=None, incumbents=None, published=None, baseline=False):
+def calculate(entries, prices, rates, reuse=None, incumbents=None, published=None, baseline=False, added_ids=()):
     sources = {unpack(row): row[0] for row in entries}
     if len(sources) != len(entries) or len(set(sources.values())) != len(entries):
         raise ValueError("Duplicate master recipe or ID")
@@ -173,7 +178,7 @@ def calculate(entries, prices, rates, reuse=None, incumbents=None, published=Non
         if not effect.exists_in_base(base) or tier > effect.dull_reachable_tier(base):
             raise ValueError(f"Check salt-free tiers on {sources[r]}")
         low[f'{int(base)},{int(effect)},{int(herb)}'] = [sources[r], r.ingredient_num_list[herb], tier]
-    salts = reuse or [solve(sources, weights, slots, baseline=baseline)
+    salts = reuse or [solve(sources, weights, slots, baseline=baseline, added_ids=added_ids)
                       for weights, slots in zip((None, prices), published if published is not None else (None, None),
                                                 strict=True)]
     return dict(tables=tables, low=low, salts=salts,
@@ -207,7 +212,7 @@ def refresh(payload):
     changed = any(all(t >= n for t, n in zip(r.effect_tier_list, target, strict=True))
                   for r in map(unpack, added) for target in requirements)
     after = calculate(rows + added, *args, reuse=None if changed else before['salts'],
-                      incumbents=current, published=published) if added else before
+                      incumbents=current, published=published, added_ids=[row[0] for row in added]) if added else before
     return dict(before=before, after=after, reranSolver=changed)
 
 

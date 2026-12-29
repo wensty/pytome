@@ -93,6 +93,9 @@ function plan(snapshot,{audit=false,schema=python(),compute=python}={}) {
     delta=resultChanges(snapshot,schema,archive.entries.concat(added),routes,before,after);
     requests.push(...delta.requests);
     Object.assign(summary,{recalculated:true,reranSolver,changed:delta.counts,
+      addedColumns:delta.expansions.length,
+      changedSlots:after.salts.map((solution,i)=>solution.orders.reduce((n,order,j)=>
+        n+order.slots.filter((slot,k)=>slot[1]!==before.salts[i].orders[j].slots[k][1]).length,0)),
       matrix:[Object.keys(before.low).length,Object.keys(after.low).length],
       yields:after.salts.map((s,i)=>s.yields.map((v,j)=>[before.salts[i].yields[j],v]))});
   }
