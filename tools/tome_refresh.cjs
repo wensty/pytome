@@ -165,8 +165,9 @@ async function main(args) {
   if (args.length!==1 || !['--dry-run','--apply'].includes(args[0]))
     throw Error('Use --snapshot FILE [SUB-001 ...], --dry-run or --apply');
   const {sheetsClient}=require('./tome_sheets.cjs');
-  return execute(sheetsClient(process.env.TOME_SHEET_ID, process.env.TOME_ACCESS_TOKEN),args[0]==='--apply',
-    {showReceipts:process.env.TOME_SHOW_RECEIPTS==='1'});
+  const client=sheetsClient(process.env.TOME_SHEET_ID,process.env.TOME_ACCESS_TOKEN);
+  const summary=await execute(client,args[0]==='--apply',{showReceipts:process.env.TOME_SHOW_RECEIPTS==='1'});
+  return {...summary,sheets:client.stats};
 }
 // Only report locations in the checked-in adapter. Error messages may contain
 // untrusted cell contents, route URLs or identifiers from the private workbook.

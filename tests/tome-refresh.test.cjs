@@ -191,3 +191,63 @@ test('a displayed Accepted from a formula cannot wake the scheduled job',async()
   };
   assert.equal(await sheetsClient(id,'unused',mock).poll(),false);
 });
+test('bounded reads cover every master row once across tab boundaries',()=>{
+  const {masterBatches}=require('../tools/tome_sheets.cjs');
+  for(const sizes of [[1557,223,36],[1558,223,36],[324,325,5],[5,5,5]]){
+    const batches=[...masterBatches(sizes)],next=[5,5,5];
+    assert.equal(batches.length,Math.ceil(sizes.reduce((n,x)=>n+x-4,0)/320));
+    for(const batch of batches){
+      let count=0;
+      for(const {k,start,range} of batch){
+        const [,first,last]=/!A(\d+):ED(\d+)$/.exec(range);
+        assert.equal(Number(first),start);
+        assert.equal(start,next[k]);
+        assert.ok(+last>=start&&+last<=sizes[k]);
+        next[k]=Number(last)+1;
+        count+=next[k]-start;
+      }
+      assert.ok(count<=320);
+    }
+    assert.deepEqual(next,sizes.map(n=>n+1));
+  }
+});
+test('verify row spans by origin even with reversed blocks, gaps, blanks and inserted columns',async()=>{
+  const id='b'.repeat(40),requests=[];
+  const point=(r,c,oldCol,n)=>({p:3,r,c,oldCol,addedCol:!oldCol,fields:['userEnteredValue'],
+    old:{v:n},next:{v:n}});
+  const checks=[point(1,1,1,1),point(1,2,null,9),point(1,4,3,3),point(7,5,4,null)];
+  let after=false,missing=false;
+  const client=sheetsClient(id,'unused',async url=>{
+    requests.push(new URL(url).searchParams.getAll('ranges'));
+    const data=[{rowData:[{values:after?[v(1),v(9),v(22),v(3)]:[v(1),v(22),v(3)]}]}];
+    if(!missing)data.unshift({startRow:6,startColumn:after?4:3});
+    return {ok:true,json:async()=>({spreadsheetId:id,sheets:[
+      {properties:{title:'Salty Skirt',sheetId:baseId+3},data}]})};
+  });
+  await client.checkTargets({delta:{checks}});
+  after=true;
+  await client.checkTargets({delta:{checks}},true);
+  assert.deepEqual(requests,[["'Salty Skirt'!A1:C1","'Salty Skirt'!D7:D7"],
+    ["'Salty Skirt'!A1:D1","'Salty Skirt'!E7:E7"]]);
+  missing=true;
+  await assert.rejects(client.checkTargets({delta:{checks}},true),/Missing range/);
+});
+test('transient read failures back off, with no replay of writes or denied reads',async()=>{
+  const id='c'.repeat(40),delays=[],codes=[429,503,200,403,503];
+  const client=sheetsClient(id,'unused',async()=>{
+    const status=codes.shift();
+    return {ok:status===200,status,json:async()=>({spreadsheetId:id,sheets:[{
+      properties:{title:'Submission',sheetId:baseId+20},
+      data:[{rowData:[{values:[v('Ticket'),v('Review')]}]}]
+    }]})};
+  },async ms=>delays.push(ms));
+  assert.equal((await execute(client,true)).accepted,0);
+  assert.deepEqual(client.stats,{reads:3,writes:0,retries:2});
+  assert.ok(delays[0]>=1000&&delays[1]>=2000);
+  await assert.rejects(client.poll(),/403/);
+  await assert.rejects(client.write([{}]),/503/);
+  assert.deepEqual(client.stats,{reads:4,writes:1,retries:2});
+  const limited=sheetsClient(id,'unused',async()=>({ok:false,status:429}),async()=>{});
+  await assert.rejects(limited.poll(),/429/);
+  assert.deepEqual(limited.stats,{reads:7,writes:0,retries:6});
+});

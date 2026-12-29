@@ -109,16 +109,52 @@ function verifyTargets(checks,actual,after) {
   }
 }
 
-function sheetsClient(book,token,fetcher=fetch){
+// Sheets can return several GridData blocks on one tab. Match their origins,
+// including the implicit zero offsets on the first row and column.
+function region(sheets,p,row,col) {
+  const sheet=sheets.find(s=>s.properties.sheetId===baseId+p);
+  const block=sheet?.data?.find(d=>(d.startRow??0)===row-1 && (d.startColumn??0)===col-1);
+  if(!block)throw Error('Missing range at '+ref(p,letters(col)+row));
+  return lines(block);
+}
+
+// Share the last partial block of one master with the next. Bound the number
+// of wide rows per GET even when a master grows.
+function* masterBatches(sizes) {
+  const limit=320;
+  let batch=[],space=limit;
+  for(const [k,size] of sizes.entries()){
+    for(let start=5;start<=size;){
+      const count=Math.min(space,size-start+1);
+      batch.push({k,start,range:ref(17+k,'A'+start+':ED'+(start+count-1))});
+      start+=count;
+      space-=count;
+      if(!space){yield batch;batch=[];space=limit;}
+    }
+  }
+  if(batch.length)yield batch;
+}
+
+function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
   if(!/^[\w-]{25,100}$/.test(book||'')||!token)throw Error('Set TOME_SHEET_ID and TOME_ACCESS_TOKEN');
   const url='https://sheets.googleapis.com/v4/spreadsheets/'+book;
+  const stats={reads:0,writes:0,retries:0};
   const call=async(suffix,body)=>{
-    const response=await fetcher(url+suffix,{method:body?'POST':'GET',redirect:'error',
-      headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-      ...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(120000)});
-    if(!response.ok)throw Error('Sheets '+(body?'write':'read')+' returned '+response.status+
-      (body?'. Check the workbook before retrying.':''));
-    return response.json();
+    for(let attempt=0;;attempt++){
+      stats[body?'writes':'reads']++;
+      const response=await fetcher(url+suffix,{method:body?'POST':'GET',redirect:'error',
+        headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+        ...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(120000)});
+      if(response.ok)return response.json();
+      // Never replay a batchUpdate. A failed response can follow a committed write.
+      if(body||attempt>=6||![429,500,502,503,504].includes(response.status))
+        throw Error('Sheets '+(body?'write':'read')+' returned '+response.status+
+          (body?'. Check the workbook before retrying.':''));
+      await response.body?.cancel();
+      const retryAfter=Number(response.headers?.get('retry-after'))||0;
+      stats.retries++;
+      await sleep(Math.min(60,Math.max(2**attempt,retryAfter))*1000+Math.floor(Math.random()*1000));
+    }
   };
   async function get(ranges,fields='userEnteredValue,formattedValue,effectiveValue,hyperlink,note',security=false){
     const query=new URLSearchParams({fields:'spreadsheetId,sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),'+
@@ -146,14 +182,17 @@ function sheetsClient(book,token,fetcher=fetch){
       return data;
     }
     const submissions=table(20),custom=table(21);
-    const ssWidth=(await get([ref(3,'A1')]))[0].properties.gridProperties.columnCount;
     const winnerSheets=await get([...keyNames.flatMap((_,i)=>[
       ref(i?i+4:2,'L5:L45'),ref(10+i,'L5:L117')]),ref(3,'L11:L189'),ref(4,'L11:L189')],'userEnteredValue');
     const incumbents=rankingIds(winnerSheets),publishedSalts=saltSlots(winnerSheets);
-    const [home,axesRows,axesCols,ss,order,ranking,priceData]=await Promise.all([
-      one(0,'A13:H17'),one(1,'A5:B87'),one(1,'F3:BK3'),one(3,'M2:'+letters(ssWidth)+'2'),
-      one(21,'I3:AW3'),one(2,'A5:A45'),one(0,'A47:H70','userEnteredValue')
-    ]);
+    const ssWidth=winnerSheets.find(s=>s.properties.sheetId===baseId+3).properties.gridProperties.columnCount;
+    const metadata=await get([
+      ref(0,'A13:H17'),ref(1,'A5:B87'),ref(1,'F3:BK3'),ref(3,'M2:'+letters(ssWidth)+'2'),
+      ref(21,'I3:AW3'),ref(2,'A5:A45'),ref(0,'A47:H70'),...families.map((_,i)=>ref(17+i,'A1:ED4'))
+    ],'userEnteredValue,formattedValue');
+    const at=(p,row,col)=>region(metadata,p,row,col);
+    const home=at(0,13,1),axesRows=at(1,5,1),axesCols=at(1,3,6),ss=at(3,2,13);
+    const order=at(21,3,9),ranking=at(2,5,1),priceData=at(0,47,1);
     const names=r=>r.map(c=>c.formattedValue);
     const effects=names(order[0]);
     if(effects.length!==41||ranking.length!==41||ranking.some((r,i)=>r[0].formattedValue!==effects[i]))
@@ -161,14 +200,17 @@ function sheetsClient(book,token,fetcher=fetch){
     const entries=[],sizes=[],routes={},headers=[];
     for (const k of families.keys()) {
       const p=k+17;
-      const sh=(await get([ref(p,'A1:ED4')]))[0];
-      const header=lines(sh.data[0])[3],size=sh.properties.gridProperties.rowCount;
-      headers.push(lines(sh.data[0])[2].slice(21,125).map(c=>c.formattedValue));
+      const sh=metadata.find(s=>s.properties.sheetId===baseId+p);
+      const rows=at(p,1,1),header=rows[3],size=sh.properties.gridProperties.rowCount;
+      headers.push(rows[2].slice(21,125).map(c=>c.formattedValue));
       if(header[0]?.formattedValue!=='Recipe ID'||header[9]?.formattedValue!=='Base'||
          header[126]?.formattedValue!=='Amount'||size<5||size>20000)throw Error('Check master header or capacity');
       sizes.push(size);
-      for(let start=5;start<=size;start+=300) {
-        const block=await one(p,'A'+start+':ED'+Math.min(size,start+299),'userEnteredValue,hyperlink,note');
+    }
+    for(const batch of masterBatches(sizes)){
+      const data=await get(batch.map(b=>b.range),'userEnteredValue,hyperlink,note');
+      for(const {k,start} of batch){
+        const p=k+17,block=region(data,p,start,1);
         for(const [j,r] of block.entries()){
           const uid=value(r[0]);
           if(!uid){
@@ -190,13 +232,23 @@ function sheetsClient(book,token,fetcher=fetch){
   }
   async function checkTargets(plan,after=false){
     const checks=plan.delta?.checks||[],actual=new Map();
-    const targets=checks.filter(t=>after||!t.addedCol);
-    for(let i=0;i<targets.length;i+=55){
-      const ranges=targets.slice(i,i+55).map(t=>ref(t.p,letters(after?t.c:t.oldCol)+t.r));
+    // Use one span per affected row. Only compare the requested cells, never
+    // the untouched gaps or columns that have not yet been inserted.
+    const rows=new Map();
+    for(const {p,r,c,oldCol,addedCol} of checks){
+      if(!after&&addedCol)continue;
+      const key=p+','+r;
+      if(!rows.has(key))rows.set(key,{p,r,cols:[]});
+      rows.get(key).cols.push(after?c:oldCol);
+    }
+    const spans=[...rows.values()];
+    for(let i=0;i<spans.length;i+=55){
+      const batch=spans.slice(i,i+55);
+      const ranges=batch.map(({p,r,cols})=>ref(p,letters(Math.min(...cols))+r+':'+letters(Math.max(...cols))+r));
       const sheets=await get(ranges,'userEnteredValue,note,textFormatRuns,hyperlink');
-      for(const s of sheets)for(const d of s.data||[]){
-        const k=[s.properties.sheetId-baseId,(d.startRow||0)+1,(d.startColumn||0)+1];
-        actual.set(k.join(','),d.rowData?.[0]?.values?.[0]||{});
+      for(const {p,r,cols} of batch){
+        const start=Math.min(...cols),cells=region(sheets,p,r,start)[0]||[];
+        for(const c of cols)actual.set([p,r,c].join(','),cells[c-start]||{});
       }
     }
     verifyTargets(checks,actual,after);
@@ -212,6 +264,6 @@ function sheetsClient(book,token,fetcher=fetch){
     if(value(tickets[0]?.[0])!=='Ticket'||value(tickets[0]?.[1])!=='Review')throw Error('Check review columns');
     return tickets.some(r=>r[1]?.userEnteredValue?.stringValue==='Accepted');
   }
-  return {read,checkTargets,write,poll};
+  return {read,checkTargets,write,poll,stats};
 }
-module.exports={sheetsClient,verifyTargets,tabNames,homePrices,skirtColumns,rankingIds,saltSlots};
+module.exports={sheetsClient,verifyTargets,tabNames,homePrices,skirtColumns,rankingIds,saltSlots,masterBatches};

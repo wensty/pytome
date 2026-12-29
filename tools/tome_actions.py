@@ -87,6 +87,10 @@ def run_job(env, get, post, launch=subprocess.run):
             skirt, gold = map(int, summary["changedSlots"])
             message += (f" · Salty Skirt {skirt} slots, {int(summary['addedColumns'])} new columns"
                         f" · Salty X {gold} slots")
+    if "sheets" in summary:
+        stats = summary["sheets"]
+        message += (f" · Sheets reads {int(stats['reads'])} · writes {int(stats['writes'])}"
+                    f" · retries {int(stats['retries'])}")
     return message
 
 
