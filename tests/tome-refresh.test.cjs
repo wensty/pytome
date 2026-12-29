@@ -1,0 +1,174 @@
+'use strict';
+const assert=require('node:assert/strict');
+const test=require('node:test');
+const {execute,plan,simulate,prepare}=require('../tools/tome_refresh.cjs');
+const {sheetsClient,verifyTargets,homePrices,skirtColumns,rankingIds}=require('../tools/tome_sheets.cjs');
+const {baseId}=require('../tools/tome_results.cjs');
+const {navigationLayout}=require('../tools/tome_navigation.cjs');
+const {anchor}=require('../tools/tome_master.cjs');
+const v=x=>({formattedValue:String(x),userEnteredValue:typeof x==='number'?{numberValue:x}:{stringValue:x}});
+const schema={effects:Array.from({length:41},(_,i)=>'Effect '+i),
+  herbs:Array.from({length:58},(_,i)=>'Herb '+i),legendary:[['VoidSalt-1',[[0,2],[1,3]]]]};
+
+function fixture(){
+  const id='SUB-005',r=[v(id),v('Pending'),null,null,v('Water')];
+  r[20]=v(1);
+  const detail=[v(id)],final=[v('Final')];
+  detail[8]=v(3); final[8]=v(3);
+  const b={book:'test',order:schema.effects,custom:[[],[],detail,final],
+    submissions:[[],r],ingredientPrices:Array(58).fill(10),
+    home:Array.from({length:5},()=>[null,null,v(.08),null,v(.002)]),
+    sizes:[5,5,36],entries:[['PT-00010',0,5,'Effect 0 III',['R30'],'Water',[[0,3]],[[0,1]],[],1,10]]};
+  return simulate(b,[id]);
+}
+const options={schema,compute:()=>assert.fail('Unnecessary solve')};
+test('Salty Skirt identifies columns from linked icons without name notes',()=>{
+  const header=[...schema.herbs,'Void Salt','Moon Salt','Sun Salt','Life Salt',"Philosopher's Salt"];
+  const icon=col=>({userEnteredValue:{formulaValue:"='Normal III'!$"+col+'$4'}});
+  assert.deepEqual(skirtColumns([icon('N'),icon('BS'),icon('BU'),icon('BX')],header),
+    ['Herb 0','Herb 57','Moon Salt',"Philosopher's Salt"]);
+  assert.throws(()=>skirtColumns([{note:'Moon Salt'}],header),/icon/);
+  assert.throws(()=>skirtColumns([icon('U'),icon('U')],header),/icon/);
+});
+test('rankings are scoped by mode and metric and ignore old labels',()=>{
+  const pages=[2,5,6,7,8,9,10,11,12,13,14,15].map(p=>({
+    properties:{sheetId:baseId+p},data:[{startRow:4,startColumn:11,
+      rowData:['PT-000'+String(p).padStart(2,'0'),'R30','↑ Top','Salt needed'].map(x=>({values:[v(x)]}))}]
+  }));
+  assert.deepEqual(rankingIds(pages).DullCost,['PT-00007','PT-00013']);
+  assert.deepEqual(prepare(fixture(),schema).archive.entries[0][4],[]);
+  assert.throws(()=>rankingIds(pages.slice(1)),/Missing ranking/);
+});
+test('navigation keeps the ten original targets and avoids the hidden names and entry rows',()=>{
+  const id='test-navigation-copy-0000000001',link=a=>anchor(id,baseId+20,a);
+  const rows=Array.from({length:5},()=>({values:[]}));
+  rows[1].values[0]={hyperlink:link('C5')};
+  rows[1].values[1]=v('Click Recipe to edit.');
+  rows[1].values[3]=v('Paste instructions in Method');
+  rows[1].values[10]=v('Open + for details');
+  const targets=['U5','AB5','AI5','AP5','AW5','BD5','BK5','BR5','BY5','CA5'];
+  targets.forEach((a,i)=>rows[3].values[i+1]={hyperlink:link(a)});
+  rows[4].values[0]=v('Ticket');rows[4].values[10]=v('Plotter');
+  const plan=navigationLayout(id,rows);
+  const actual=[];
+  for(const req of plan){
+    if(req.updateDimensionProperties)continue;
+    const {range}=Object.values(req)[0];
+    assert.equal(range.sheetId,baseId+20);
+    assert.ok([1,3].includes(range.startRowIndex));
+    assert.ok(range.startColumnIndex>=1&&range.endColumnIndex<=11);
+    if(req.updateCells?.fields==='userEnteredFormat.textFormat.link')
+      actual.push(req.updateCells.rows[0].values[0].userEnteredFormat.textFormat.link.uri);
+  }
+  assert.deepEqual(actual.sort(),targets.map(link).sort());
+  rows[1].values[6]=v('Manual note');
+  assert.throws(()=>navigationLayout(id,rows),/merging/);
+});
+test('Home prices follow element columns and both universal items, with literal matching names',()=>{
+  const rows=Array.from({length:24},()=>[]);
+  for(let col=0;col<8;col++)for(let j=0;j<7;j++){
+    const n=col*7+j;
+    rows[j*3][col]=v(schema.herbs[n]);rows[j*3+1][col]=v(n+0.5);
+  }
+  rows[22]=schema.herbs.slice(56).map(v);
+  rows[23]=[v(56.5),v(57.5)];
+  assert.deepEqual(homePrices(rows,schema.herbs),schema.herbs.map((_,i)=>i+0.5));
+  rows[22].reverse();
+  assert.throws(()=>homePrices(rows,schema.herbs),/A69/);
+  rows[1][0]={userEnteredValue:{formulaValue:'=1'},formattedValue:'1'};
+  assert.throws(()=>homePrices(rows,schema.herbs),/A47/);
+});
+test('normalized whole-cell recipe links and two independent matrix links',()=>{
+  const run=(uri,startIndex=0)=>({startIndex,format:{link:{uri}}});
+  const checks=[{p:3,r:40,c:12,fields:['textFormatRuns'],next:{runs:[run('record')]}}];
+  const cell={hyperlink:'record'},map=new Map([['3,40,12',cell]]);
+  verifyTargets(checks,map,true);
+  checks[0].next.runs=[run('plotter'),run('record',2)];
+  assert.throws(()=>verifyTargets(checks,map,true),/links/);
+  cell.textFormatRuns=[run('plotter'),run('record',2)];
+  verifyTargets(checks,map,true);
+  cell.textFormatRuns[1].startIndex=1;
+  assert.throws(()=>verifyTargets(checks,map,true),/links/);
+});
+test('no review receipt, unlocked pair or stale values cannot be published',()=>{
+  const a=fixture();delete a.submissions[1][0].note;
+  assert.throws(()=>plan(a,options),/Reviewing/);
+  const b=fixture();b.pilotSheets[1].protectedRanges[0].unprotectedRanges=[{startRowIndex:7,endRowIndex:8}];
+  assert.throws(()=>plan(b,options),/protections/);
+  const c=fixture();c.custom[3][8]=v(2);
+  assert.throws(()=>plan(c,options),/Final tiers/);
+});
+test('unapproved input is inert, duplicate updates only the ticket after an empty row',()=>{
+  const a=fixture();
+  const out=plan(a,options);
+  assert.equal(out.receipts[0].status,'Duplicate');
+  assert.equal(out.requests.length,2);
+  assert.equal(out.requests[0].updateCells.range.startRowIndex,6);
+  assert.equal(out.requests[0].updateCells.fields,'note');
+  assert.equal(out.requests[0].updateCells.rows[0].values[0].note,'PyTome · SUB-005 · Locked on both tabs.');
+  assert.equal(out.requests[1].updateCells.range.startColumnIndex,1);
+  for(const state of ['Filed','Duplicate','Declined','Reviewing','Needs edits','Pending']){
+    a.submissions[1][1]=v(state);
+    assert.deepEqual(plan(a,options).requests,[]);
+  }
+});
+test('custom, single and legendary targets use independent master rows',()=>{
+  for(const [extra,tab,row] of [[0,'Single',6],[1,'Other',5],[3,'Legendary',5]]){
+    const a=fixture();a.submissions[1][20]=v(2);
+    if(extra) {
+      a.custom[2][8]=a.custom[3][8]=v(2);
+      a.custom[2][9]=a.custom[3][9]=v(extra);
+    }
+    const {update:u}=prepare(a,schema);
+    assert.deepEqual(u.added[0].slice(0,3),['PT-00011',tab,row]);
+    assert.equal(u.receipts[0].source,7);
+  }
+});
+test('an idle timer skips the expensive read, a stale input cancels the whole write',async()=>{
+  const idle=await execute({poll:async()=>false},true);
+  assert.equal(idle.requests,0);
+  let i=0;
+  const mock={read:async()=>{const a=fixture();if(i++)a.submissions[1][1]=v('Declined');return a;},
+    write:async()=>assert.fail('Unexpected write'),checkTargets:async()=>{}};
+  await assert.rejects(execute(mock,true,options),/Inputs changed/);
+  i=0;
+  const dry=await execute(mock,false,{...options,showReceipts:true});
+  assert.equal(dry.applied,false);
+  assert.equal(dry.receipts[0].ticket,'SUB-005');
+  assert.equal(dry.receipts[0].uid,'PT-00010');
+});
+test('a failed solver cannot produce a partial master update',async()=>{
+  const a=fixture();a.submissions[1][20]=v(3);
+  await assert.rejects(execute({read:async()=>a,write:()=>assert.fail('Unexpected write')},true,
+    {schema,compute:()=>{throw Error('No convergence')}}),/No convergence/);
+});
+test('one verified batch becomes a no-op on the next run',async()=>{
+  const a=fixture();let writes=0;
+  const mock={read:async()=>structuredClone(a),checkTargets:async()=>{},
+    write:async req=>{writes++;a.submissions[1][1]=v(req.at(-1).updateCells.rows[0].values[0].userEnteredValue.stringValue)}};
+  assert.equal((await execute(mock,true,options)).applied,true);
+  assert.equal((await execute(mock,true,options)).requests,0);
+  assert.equal(writes,1);
+});
+test('value preflight detects manual changes and verifies the actual post-write value',()=>{
+  const checks=[{p:1,r:8,c:7,oldCol:7,fields:['userEnteredValue'],old:{v:'14 I'},next:{v:'12 II'}}];
+  const map=new Map([['1,8,7',v('14 I')]]);
+  verifyTargets(checks,map,false);
+  assert.throws(()=>verifyTargets(checks,map,true),/G8/);
+  map.set('1,8,7',{userEnteredValue:{formulaValue:'="14 I"'}});
+  assert.throws(()=>verifyTargets(checks,map,false),/G8/);
+  map.set('1,8,7',v('12 II'));verifyTargets(checks,map,true);
+});
+test('a displayed Accepted from a formula cannot wake the scheduled job',async()=>{
+  const id='a'.repeat(40);
+  const mock=async(url,init)=>{
+    assert.equal(init.method,'GET');
+    assert.ok(url.startsWith('https://sheets.googleapis.com/v4/spreadsheets/'+id+'?'));
+    return {ok:true,json:async()=>({spreadsheetId:id,sheets:[{
+      properties:{title:'Submission',sheetId:baseId+20},
+      data:[{rowData:[{values:[v('Ticket'),v('Review')]},
+        {values:[v('SUB-001'),{userEnteredValue:{formulaValue:'="Accepted"'},formattedValue:'Accepted'}]}]}]
+    }]})};
+  };
+  assert.equal(await sheetsClient(id,'unused',mock).poll(),false);
+});

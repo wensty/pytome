@@ -1,0 +1,262 @@
+// Native Sheets plans for the master tables. The caller owns network access.
+const families=['Single','Legendary','Other'];
+const names=['Single Effects','Legendary','Other Recipes'];
+const sheetId=f=>722406337+families.indexOf(f);
+const letters=n=>(n>26?letters(Math.floor((n-1)/26)):'')+String.fromCharCode(65+(n-1)%26);
+const anchor=(book,id,a='A1')=>'https://docs.google.com/spreadsheets/d/'+book+'/edit#gid='+id+'&range='+a;
+const rgb=h=>({red:parseInt(h.slice(0,2),16)/255,green:parseInt(h.slice(2,4),16)/255,blue:parseInt(h.slice(4),16)/255});
+const elements=['Air','Magic','Water','Life','Earth','Death','Fire','Explosion'];
+const colors=['CCCCCC','F2C7FF','99BEFF','6AA84F','D2B189','CAD856','DF9A52','E06666'];
+const ink='693D2C',gold='F1CC83',paper='DBC4A0',pale='EBD5AE',sand='D9BD94',dark='452519',wine='742E23';
+const value=v=>typeof v==='number'?{numberValue:v}:typeof v==='string'?{stringValue:v}:v;
+const cell=(v,format,note)=>({userEnteredValue:value(v),...(format?{userEnteredFormat:format}:{}),...(note?{note}:{})});
+const text=(color=dark,bold=false,size=10,url)=>({fontFamily:'Arial',fontSize:size,bold,foregroundColor:rgb(color),...(url?{link:{uri:url},underline:true}:{})});
+const fmt=(bg,fg=dark,bold=false,size=10,url)=>({backgroundColor:rgb(bg),textFormat:text(fg,bold,size,url)});
+const numberFormat=pattern=>({type:'NUMBER',pattern});
+const border=(color='B18F67',style='SOLID')=>({style,colorStyle:{rgbColor:rgb(color)}});
+function ingredientTintRules(sheetId,firstColumn,items,spans){
+ const tint=hex=>Object.fromEntries(['red','green','blue'].map((name,j)=>[name,Math.round(parseInt(hex.slice(j*2,j*2+2),16)*.43+parseInt('EBD5AE'.slice(j*2,j*2+2),16)*.57)/255]));
+ const changes=[];
+ for(const [i,color] of colors.entries()){
+   const slots=items.map((k,j)=>Math.floor(k/7)===i?j:-1).filter(j=>j>=0);
+   if(!slots.length)continue;
+   const ranges=spans.map(([r,last])=>({sheetId,startRowIndex:r-1,endRowIndex:last,startColumnIndex:firstColumn-1+slots[0],endColumnIndex:firstColumn+slots.at(-1)}));
+   // Give quantities the same element color on both alternating row backgrounds.
+   for(const [condition,backgroundColor] of [
+     [{type:'BLANK'},tint(color)],
+     [{type:'NUMBER_GREATER',values:[{userEnteredValue:'0'}]},rgb(color)]
+   ]){
+     const booleanRule={condition,format:{backgroundColor}};
+     changes.push({addConditionalFormatRule:{rule:{ranges,booleanRule},index:0}});
+   }
+ }
+ return changes;
+}
+
+function masterPlan(settings,entries,results,links,tab,methods={}){
+  const k=families.indexOf(tab),id=sheetId(tab),title=names[k];
+  if(k<0)throw Error('Unknown recipe family');
+  const open=(id,a)=>anchor(settings.sheetId,id,a);
+  const records=entries.filter(row=>row[1]===tab).sort((a,b)=>a[2]-b[2]);
+  const end=Math.max(records.at(-1)?.[2]||4,tab==='Other'?36:5);
+  const grid=(a,b,c=a,d=b)=>({sheetId:id,startRowIndex:a-1,endRowIndex:c,startColumnIndex:b-1,endColumnIndex:d});
+  const add={addSheet:{properties:{sheetId:id,title,gridProperties:{rowCount:end,columnCount:125,frozenRowCount:4,frozenColumnCount:3,hideGridlines:true,columnGroupControlAfter:true,rowGroupControlAfter:true},tabColorStyle:{rgbColor:rgb(['8A6A38','74617C','829259'][k])}}}};
+  const head=Array.from({length:4},()=>({values:Array.from({length:125},()=>({}))}));
+  const format=[],groups=[];
+  function apply(a,b,c,d,f){format.push({repeatCell:{range:grid(a,b,c,d),cell:{userEnteredFormat:f},fields:Object.keys(f).map(t=>'userEnteredFormat.'+t).join(',')}})}
+  function dim(dimension,a,b,pixelSize){format.push({updateDimensionProperties:{range:{sheetId:id,dimension,startIndex:a-1,endIndex:b},properties:{pixelSize},fields:'pixelSize'}})}
+  function group(dimension,a,b){
+    const range={sheetId:id,dimension,startIndex:a-1,endIndex:b};
+    groups.push({addDimensionGroup:{range}},{updateDimensionGroup:{dimensionGroup:{range,depth:1,collapsed:true},fields:'collapsed'}})
+  }
+  function span(r,a,b,v,f,u){
+    head[r-1].values[a-1]=cell(v,u?{...f,textFormat:{...f.textFormat,link:{uri:u},underline:true}}:f);
+    if(b>a)format.push({mergeCells:{range:grid(r,a,r,b),mergeType:'MERGE_ALL'}});
+  }
+  const bar=fmt(ink,gold,true,12),header=fmt(sand,dark,true),hint=fmt(pale,ink);
+  span(1,1,2,'‹   Recipe index',bar,open(722406320,'A28'));
+  span(1,3,3,'Master library',bar);
+  span(1,4,9,names[k],fmt(ink,'F8E5BD',true,14));
+  span(1,10,12,records.length.toLocaleString('en-US')+' recipes',bar);
+  span(1,13,18,'Additional methods',bar);
+  span(1,19,21,'Preset rates',bar,open(722406320,'A12'));
+  span(1,22,36,'Ingredients per potion   ·   58 ingredients and 5 salts',bar);
+  span(1,37,84,'Back to recipe IDs',bar,open(id,'A4'));
+  span(1,85,125,'Effect tiers   ·   Enter 1, 2 or 3 for each effect',bar);
+  span(2,1,3,'Right-click a recipe ID to comment. Use Field notes for a short summary. Both stay with the recipe.',hint);
+  families.forEach((f,j)=>span(2,4+2*j,5+2*j,['Single','Legendary','Other'][j],fmt(j===k?sand:pale,wine,true,9),open(sheetId(f))));
+  span(2,10,12,'Expand M–R for more links.',hint);
+  span(2,13,18,'Use a direct link to brewing instructions.',hint);
+  span(2,19,21,'Use a filter view to explore recipes.',hint);
+  span(2,22,37,'Expand row 3 for item names. Expand CG–DU for numeric effect tiers.',hint);
+  span(2,38,84,'Salt quantities are in grains. Universal ingredients and salts use plain parchment.',hint);
+  span(2,85,125,'A blank tier means the effect is absent.',hint);
+  span(3,1,3,tab==='Other'?'Enter new combinations here. Leave the ID blank until registration.':'IDs stay in their original cells. Filter views preserve the shared order.',header);
+  span(3,4,9,'One icon per tier',header);span(3,10,12,'Brewing method',header);span(3,13,18,'Additional methods',header);span(3,19,21,'Per potion',header);
+  ['Recipe ID','Field notes','Single'===tab?'Effect / tier':tab==='Legendary'?'Legendary slot':'Label'].forEach((s,i)=>span(4,i+1,i+1,s,header));
+  span(4,4,9,'Effects   ·   One icon per tier',header);
+  ['Base','Plotter','Method','Method 2','Method 3','Method 4','Method 5','Method 6','Method 7','Gold','Ing. equiv.','Stress'].forEach((s,j)=>span(4,j+10,j+10,s,header));
+  const icon=(a,color)=>cell({formulaValue:"='Normal III'!"+a},{backgroundColor:rgb(color)});
+  const effColor=e=>colors[elements.indexOf(settings.elements[e])];
+  const pic=e=>'$B$'+(5+settings.order.indexOf(results.effects[e]));
+  const inputs=results.herbs.concat(settings.salts);
+  for(let j=0;j<104;j++){
+    const isItem=j<63,e=j-63,color=isItem?(colors[Math.floor(j/7)]||paper):effColor(e);
+    const name=isItem?inputs[j]:results.effects[e];
+    head[2].values[j+21]=cell(name,{...fmt(color,dark,true,9),textRotation:{angle:90}});
+    head[3].values[j+21]=icon(isItem?'$'+letters(j+14)+'$4':pic(e),color);
+  }
+  const data=[];
+  for(const [uid,,r,legend,refs,b,tiers,h,s,eq,cost] of records){
+    const row=Array.from({length:125},()=>({}));
+    for(let c=3;c<9;c++)row[c]={userEnteredFormat:{backgroundColor:rgb(paper)}};
+    const full=tiers.map(([e,t])=>results.effects[e]+' '+'I'.repeat(t)).join(' · ');
+    const label=legend?legend.replace('PhiloStone','Stone').replace('PhiloSalt','Philo Salt').replace(/([a-z])Salt/,'$1 Salt').replace('-',' '):full;
+    row[0]=cell(uid);
+    row[2]=cell(label,fmt(sand,ink,true,10));
+    const icons=tiers.flatMap(([e,t])=>Array(t).fill(e));
+    icons.slice(0,icons.length>6?5:6).forEach((e,j)=>row[3+j]=icon(pic(e),effColor(e)));
+    if(icons.length>6)row[8]=cell('+'+(icons.length-5),bar,full);
+    row[9]=cell(['Water','Oil','Wine','Unknown'][b],fmt(['B4CEE6','EAC47F','D8ACAD','F1B077'][b],dark,true));
+    // Resolve any temporary import keys here. Only the brewing links are published.
+    const keys=[uid,...refs],route=keys.map(k=>links[k]).find(Boolean);
+    row[10]=route?cell('Open',{textFormat:text(wine,true,10,route)}):cell('—');
+    const urls=[...new Set(keys.map(k=>methods[k]).filter(Boolean))];
+    if(urls.length>7)throw Error('Too many brewing methods');
+    urls.forEach((url,j)=>{row[11+j]=cell('Method',{textFormat:text(wine,true,10,url)})});
+    row[18]=cell(cost);row[19]=cell(eq);row[20]=cell(Math.sqrt(h.reduce((n,[,a])=>n+a*a,0)));
+    h.forEach(([i,v])=>row[21+i]=cell(v));s.forEach(([i,v])=>row[79+i]=cell(v));tiers.forEach(([i,t])=>row[84+i]=cell(t));
+    data.push({r,uid,values:row});
+  }
+  const setup={updateCells:{range:grid(1,1,4,125),rows:head,fields:'userEnteredValue,userEnteredFormat,note'}};
+  const thin=border();
+  apply(1,1,end,125,{horizontalAlignment:'CENTER',verticalAlignment:'MIDDLE',wrapStrategy:'CLIP'});
+  apply(1,1,4,125,{wrapStrategy:'WRAP'});
+  apply(5,1,end,1,fmt('E7CA8D',ink,true));
+  apply(5,2,end,2,{...fmt('F9E8C6',dark),horizontalAlignment:'LEFT'});
+  apply(5,3,end,3,fmt(sand,ink,true));
+  apply(5,4,end,9,{backgroundColor:rgb(paper)});
+  apply(5,10,end,21,{backgroundColor:rgb(pale)});
+  apply(5,19,end,19,{numberFormat:numberFormat('#,##0.00')});
+  apply(5,20,end,20,{numberFormat:numberFormat('0.00000')});
+  apply(5,21,end,21,{numberFormat:numberFormat('0.00')});
+  apply(5,22,end,125,{textFormat:text(dark,true),backgroundColor:rgb(paper)});
+  for(let j=0;j<8;j++)apply(5,22+j*7,end,28+j*7,{backgroundColor:rgb(colors[j])});
+  format.push(...ingredientTintRules(id,22,Array.from({length:56},(_,i)=>i),[[5,end]]));
+  format.push({updateBorders:{range:grid(5,1,end,125),top:thin,bottom:thin,left:thin,right:thin,innerHorizontal:thin,innerVertical:thin}});
+  for(const c of [2,3,4,10,11,12,19,22,29,36,43,50,57,64,71,78,80,85]){
+    format.push({updateBorders:{range:grid(4,c,end,c),left:border('926A46')}});
+  }
+  for(const [j,d] of data.entries()){
+    if(!j||d.values[2].userEnteredValue.stringValue!==data[j-1].values[2].userEnteredValue.stringValue)
+      format.push({updateBorders:{range:grid(d.r,1,d.r,125),top:border('825233')}});
+  }
+  format.push({updateBorders:{range:grid(4,1,4,125),bottom:border(ink,'SOLID_MEDIUM')}});
+  dim('ROWS',1,end,40);dim('ROWS',1,1,46);dim('ROWS',2,2,56);dim('ROWS',3,3,164);
+  for(const [a,b,w] of [[1,1,102],[2,2,177],[3,3,165],[4,9,40],[10,10,82],[11,11,75],[12,18,84],[19,20,99],[21,21,72],[22,79,40],[80,84,65],[85,125,40]])dim('COLUMNS',a,b,w);
+  group('ROWS',3,3);group('COLUMNS',13,18);group('COLUMNS',85,125);
+  format.push({setDataValidation:{range:grid(5,85,end,125),rule:{condition:{type:'ONE_OF_LIST',values:['1','2','3'].map(userEnteredValue=>({userEnteredValue}))},strict:true,showCustomUi:false}}});
+  if(k===2)format.push({setDataValidation:{range:grid(5,10,end,10),rule:{condition:{type:'ONE_OF_LIST',values:['Water','Oil','Wine','Unknown'].map(userEnteredValue=>({userEnteredValue}))},strict:true,showCustomUi:true}}});
+  if(data.length)groups.push({addFilterView:{filter:{title:'Explore '+names[k],range:grid(4,1,end,125)}}});
+  return {id,title,add,setup,data,format,groups};
+}
+
+// Only new rows receive IDs. No refresh request writes a value or note to A or B.
+function publishRows(plan,current,{initialize=false,append=false}={}){
+  if(initialize&&current.length)throw Error('Initialization requires a new sheet');
+  if(!initialize&&!current.length)throw Error('Read existing recipe IDs before publishing');
+  const out=[],rows=plan.data;
+  for(let a=0;a<rows.length;){
+    let b=a+1;
+    while(b<rows.length&&rows[b].r===rows[b-1].r+1)b++;
+    const block=rows.slice(a,b),start=rows[a].r-1;
+    const write=(r,c,values,fields)=>out.push({updateCells:{start:{sheetId:plan.id,rowIndex:r,columnIndex:c},rows:values,fields}});
+    if(initialize)write(start,0,block.map(v=>({values:[v.values[0]]})),'userEnteredValue');
+    else for(const [j,v] of block.entries()){
+      const present=current[start+j];
+      if(present===v.uid)continue;
+      if(!append||present!==undefined||current.includes(v.uid)||start+j<current.length)throw Error('Master ID mismatch in '+plan.title+' at '+v.r);
+      write(start+j,0,[{values:[v.values[0]]}],'userEnteredValue');
+    }
+    const batch=(left,right)=>block.map(v=>({values:v.values.slice(left,right)}));
+    write(start,2,batch(2,10),'userEnteredValue,userEnteredFormat.backgroundColor,userEnteredFormat.textFormat,note');
+    write(start,10,batch(10,18),'userEnteredValue,userEnteredFormat.textFormat,note');
+    write(start,18,batch(18,125),'userEnteredValue');
+    a=b;
+  }
+  return out;
+}
+
+// One-time import of old plans. Consume temporary lookup keys before writing to Sheets.
+function attachDiscussionLinks(plans,entries,settings){
+  const bySource=new Map();
+  for(const [uid,family,r,,refs] of entries)for(const ref of refs){
+    if(bySource.has(ref))throw Error('Ambiguous origin '+ref);
+    bySource.set(ref,{uid,url:anchor(settings.sheetId,sheetId(family),'A'+r)});
+  }
+  const requests=[];
+  for(const [i,p] of plans.entries()){
+    if(!p||i===0||i>=16)continue;
+    const id=p.id;
+    const lines=p.data.updateCells.rows;
+    const range=(r,c,end=r,last=c)=>({sheetId:id,startRowIndex:r-1,endRowIndex:end,startColumnIndex:c-1,endColumnIndex:last});
+    const put=(r,c,x,fields)=>requests.push({updateCells:{range:range(r,c),rows:[{values:[x]}],fields}});
+    if(i===1){
+      const values=[];
+      for(let ri=4;ri<lines.length;ri++){
+        const cells=[];
+        for(let j=5;j<lines[ri].values.length;j++){
+          const v=lines[ri].values[j],n=v.note?.match(/Recipe Dump · Row (\d+)/)?.[1];
+          if(!n){cells.push({});continue}
+          const d=bySource.get('R'+n);
+          if(!d)throw Error('Missing master source R'+n);
+          if(v.textFormatRuns){
+            v.textFormatRuns[1].format.link={uri:d.url};
+          }else{
+            const txt=v.userEnteredValue.stringValue;
+            const prev=v.userEnteredFormat.textFormat;
+            v.textFormatRuns=[{startIndex:0,format:{...prev,link:{uri:d.url}}},{startIndex:txt.indexOf(' ')+1,format:{...prev,link:{uri:d.url}}}];
+            v.userEnteredFormat={...v.userEnteredFormat,textFormat:{...prev,link:undefined}};
+          }
+          delete v.note;
+          cells.push({textFormatRuns:v.textFormatRuns});
+        }
+        values.push({values:cells});
+      }
+      requests.push({updateCells:{range:range(5,6,lines.length,63),rows:values,fields:'textFormatRuns,note'}});
+      const hint=lines[1].values[5];
+      hint.userEnteredValue=value('Select the amount for the route or the tier for the recipe and comments.');
+      put(2,6,hint,'userEnteredValue');
+      continue;
+    }
+    const isSalt=i===3||i===4;
+    const starts=isSalt?[10,22,47,81,130]:[4];
+    const width={updateDimensionProperties:{range:{sheetId:id,dimension:'COLUMNS',startIndex:11,endIndex:12},properties:{pixelSize:96},fields:'pixelSize'}};
+    p.setup.push(width);requests.push(width);
+    for(const r of starts){
+      const head=lines[r-1].values[11];
+      head.userEnteredValue=value('Recipe ID');
+      delete head.note;
+      put(r,12,head,'userEnteredValue,note');
+    }
+    let start=0,pending=[];
+    const flush=()=>{
+      if(!pending.length)return;
+      requests.push({updateCells:{range:range(start,12,start+pending.length-1),rows:pending,fields:'userEnteredValue,userEnteredFormat.textFormat,textFormatRuns,note'}});
+      pending=[];
+    };
+    for(const [idx,row] of lines.entries()){
+      const x=row.values[11],key=x?.userEnteredValue?.stringValue;
+      if(!key||!/^[RSX]\d+$/.test(key)){flush();continue}
+      const dest=bySource.get(key);
+      if(!dest)throw Error('No master entry for '+key);
+      x.userEnteredValue=value(dest.uid);
+      x.userEnteredFormat={...x.userEnteredFormat,textFormat:text(wine,true)};
+      x.textFormatRuns=[{startIndex:0,format:text(ink,true,10,dest.url)}];
+      delete x.note;
+      if(!pending.length)start=idx+1;
+      pending.push({values:[x]});
+    }
+    flush();
+  }
+  return requests;
+}
+
+function homeLinks(plans,settings){
+  const p=plans[0],r=p.data.updateCells.rows[6],sheetIdHome=p.id;
+  const labels=['Master library','Single Effects','Legendary','Other Recipes'];
+  const updates=[];
+  for(let j=0;j<4;j++){
+    const g={sheetId:sheetIdHome,startRowIndex:6,endRowIndex:7,startColumnIndex:j*2,endColumnIndex:j*2+2};
+    const v=cell(labels[j],j?fmt(sand,wine,true,11,anchor(settings.sheetId,sheetId(families[j-1]))):fmt(ink,gold,true,12));
+    r.values[2*j]=v;r.values[2*j+1]={};
+    const b=border();
+    updates.push({mergeCells:{range:g,mergeType:'MERGE_ALL'}},
+       {updateCells:{start:{sheetId:sheetIdHome,rowIndex:6,columnIndex:j*2},rows:[{values:[v]}],fields:'userEnteredValue,userEnteredFormat.textFormat,userEnteredFormat.backgroundColor'}},
+       {updateBorders:{range:g,left:b,right:b,top:b,bottom:b}});
+  }
+  const h={updateDimensionProperties:{range:{sheetId:sheetIdHome,dimension:'ROWS',startIndex:6,endIndex:7},properties:{pixelSize:43},fields:'pixelSize'}};
+  updates.push(h);p.setup.push(h);
+  return updates;
+}
+module.exports={attachDiscussionLinks,homeLinks,ingredientTintRules,masterPlan,publishRows,anchor,sheetId,families};

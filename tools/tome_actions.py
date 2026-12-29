@@ -1,0 +1,85 @@
+"""Run one owner-authorized refresh in GitHub Actions without logging sheet data."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+if __package__:
+    from .tome_admin import ROOT, verify_owner
+else:
+    from tome_admin import ROOT, verify_owner
+
+
+SCOPE = "https://www.googleapis.com/auth/drive.file"
+REPO = "wensty/pytome"
+TOKEN_URL = "https://oauth2.googleapis.com/token"
+
+
+def publish(env):
+    if env["GITHUB_REPOSITORY"] != REPO or env["GITHUB_REF"] != "refs/heads/main":
+        raise PermissionError("Unexpected repository or branch")
+    mode, event = env["TOME_REFRESH_MODE"], env["GITHUB_EVENT_NAME"]
+    if mode not in ("dry-run", "apply") or event not in ("schedule", "workflow_dispatch"):
+        raise PermissionError("Unexpected trigger or mode")
+    write = event == "schedule" or env.get("TOME_PUBLISH") == "true"
+    if write and event == "workflow_dispatch" and mode != "apply":
+        raise PermissionError("Publishing is disabled")
+    if write and mode == "apply":
+        owner = env["GITHUB_REPOSITORY_OWNER"]
+        if env["GITHUB_TRIGGERING_ACTOR"] != owner or (event == "workflow_dispatch" and env["GITHUB_ACTOR"] != owner):
+            raise PermissionError("Owner approval required")
+        return True
+    return False
+
+
+def access_token(env, post):
+    data = {k: env["TOME_GOOGLE_" + k.upper()] for k in ("client_id", "client_secret", "refresh_token")}
+    if not all(data.values()):
+        raise PermissionError("Missing Google configuration")
+    response = post(TOKEN_URL, data={**data, "grant_type": "refresh_token"}, timeout=30, allow_redirects=False)
+    if response.status_code != 200:
+        raise PermissionError("Google refused the refresh grant")
+    body = response.json()
+    if body.get("scope", "").split() != [SCOPE] or not body.get("access_token"):
+        raise PermissionError("Expected a per-file Google access token")
+    return body["access_token"]
+
+
+def run_job(env, get, post, launch=subprocess.run):
+    apply = publish(env)
+    token = access_token(env, post)
+    book = env["TOME_SHEET_ID"]
+    verify_owner(book, token, get)
+    child = {k: env[k] for k in ("PATH", "HOME", "LANG", "TMPDIR", "LD_LIBRARY_PATH") if k in env}
+    child.update(PYTHON=sys.executable, TOME_ACCESS_TOKEN=token, TOME_SHEET_ID=book)
+    # Raw errors may contain private submission text. Only expose aggregate counts.
+    result = launch(["node", str(ROOT / "tools" / "tome_refresh.cjs"), "--apply" if apply else "--dry-run"],
+                    cwd=ROOT, env=child, capture_output=True, text=True, timeout=760, check=False)
+    if result.returncode:
+        raise RuntimeError("Review the workbook before a retry")
+    summary = json.loads(result.stdout)
+    if summary.get("applied") and not apply:
+        raise RuntimeError("Unexpected write")
+    if apply and summary.get("accepted") and not summary.get("applied"):
+        raise RuntimeError("Expected a verified write")
+    status = "Published and verified" if summary.get("applied") else ("No approvals" if apply else "Dry run")
+    return (f"{status} · Accepted {int(summary['accepted'])} · "
+            f"Filed {int(summary.get('Filed', 0))} · Duplicate {int(summary.get('Duplicate', 0))}")
+
+
+def main():
+    import requests
+    try:
+        message = run_job(os.environ, requests.get, requests.post)
+    except PermissionError:
+        sys.exit("Authorization failed. Check the actor, repository mode, owner grant and token expiry.")
+    except Exception:
+        sys.exit("Refresh could not be verified. Check the workbook before retrying. No private details logged.")
+    print(message)
+    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as report:
+        print("###", message, file=report)
+
+
+if __name__ == "__main__":
+    main()

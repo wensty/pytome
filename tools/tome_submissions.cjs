@@ -1,0 +1,236 @@
+// Prepare one Sheets batch from a fresh snapshot. This module has no credentials.
+const {families, masterPlan, publishRows, sheetId} = require('./tome_master.cjs');
+
+const submissionId = 722406340;
+const literal = c => c?.userEnteredValue?.numberValue ?? c?.userEnteredValue?.stringValue ?? '';
+const sparse = xs => xs.flatMap((n,i) => n ? [[i,n]] : []);
+const vectorKey = pairs => pairs.map(([i,n]) => i+'='+n).join(',');
+const readable = code => code.replace(/([a-z])(Salt|Stone)/,'$1 $2');
+const cells = (id,r,c,last=c) => ({
+  sheetId:id,startRowIndex:r-1,endRowIndex:r,startColumnIndex:c-1,endColumnIndex:last
+});
+
+// Only a positive Philosopher's Salt amount confirms a zero-ingredient recipe.
+// Other salts don't change the classification. Empty tickets remain unmarked.
+function amountRule(sheetId,first,last) {
+  const submission=sheetId===submissionId;
+  const column=submission?14:127, start=submission?'U':'V', end=submission?'BZ':'CA';
+  const inputs=start+first+':'+end+first;
+  const philo=(submission?'CE':'CF')+first;
+  const range={...cells(sheetId,first,column),endRowIndex:last};
+  const zero='IF(COUNTIF('+philo+',">0")=1,"Z","")';
+  const single='IF(MAX('+inputs+')=1,"B","L")';
+  const formulaValue='=IF(COUNTIF('+inputs+',">0")=0,'+zero+',IF(COUNTIF('+inputs+',">0")=1,'+single+',IF(MAX('+inputs+')=1,"H","A")))';
+  return [
+    {setDataValidation:{range}},
+    {repeatCell:{range,cell:{userEnteredValue:{formulaValue}},fields:'userEnteredValue'}}
+  ];
+}
+
+function quickChoices(effects,presets) {
+  return effects.flatMap(effect=>['I','II','III'].map(t=>effect+' '+t)).concat(presets);
+}
+
+// Reuse an empty open ticket wherever it sits. A partial route can have
+// just its quantities filled, without a name, map or URL yet.
+function newEntryFormula(bookId) {
+  if (!/^[A-Za-z0-9_-]+$/.test(bookId)) throw Error('Invalid workbook ID');
+  const url='https://docs.google.com/spreadsheets/d/'+bookId+'/edit#gid='+submissionId+'&range=C';
+  // A zero tier can suppress a preset and still display "Add effects".
+  // Match raw inputs by ticket so a later contributor cannot inherit the edit.
+  const fx="'Custom Effects'!";
+  const counts=range=>'BYROW('+range+',LAMBDA(items,COUNTA(items)))';
+  const editor='HSTACK('+fx+'A6:A205,'+counts(fx+'B6:C205')+'+'+counts(fx+'I6:AW205')+')';
+  const free=['REGEXMATCH(A6:A105&"","^SUB-[0-9]+$")',
+    'REGEXMATCH(B6:B105&"","^(Pending|Needs edits)?$")','C6:C105="Add effects"',
+    ...['D6:E105','L6:M105','O6:CE105'].map(range=>counts(range)+'=0'),
+    'IFNA(VLOOKUP(A6:A105,'+editor+',2,FALSE),-1)=0'].map(s=>'('+s+')').join('*');
+  return '=IFERROR(HYPERLINK("'+url+'"&(MATCH(1,ARRAYFORMULA('+free+'),0)+5),"New entry ↓"),"Full")';
+}
+
+// A delayed or missing edit trigger must never turn an open pilot ticket into
+// a publishable recipe. Check the current native protections as well as the
+// receipt written by the standalone project, including for migrated recipes.
+function checkPilotApproval(sheets,ticket,source,effectRow,row,detail) {
+  if (row[0]?.note !== 'PyTome · '+ticket+' · Accepted after locking both tabs.')
+    throw Error(ticket+' · Select Reviewing and wait for the lock before accepting');
+  for (const [id,name,first,last] of [[submissionId,'Submission',source,source],
+    [722406341,'Custom Effects',effectRow,effectRow+1]]) {
+    const sheet = sheets?.find(s=>s.properties.sheetId===id);
+    const gate = sheet?.protectedRanges?.find(p=>p.description==='PyTome pilot · '+name);
+    if (!gate || gate.warningOnly || gate.range?.sheetId!==id || Object.keys(gate.range).length!==1 ||
+        gate.editors?.users?.length!==1 || gate.editors?.groups?.length || gate.editors?.domainUsersCanEdit ||
+        gate.unprotectedRanges?.some(x=>(x.startRowIndex??0)<last && (x.endRowIndex??Infinity)>=first))
+      throw Error(ticket+' · Verify the current sheet protections on '+name);
+  }
+  const inputs = [row[3],row[4],row[11],row[12],...row.slice(14,83),detail[1],detail[2],...detail.slice(8,49)];
+  if (inputs.some(c=>c?.userEnteredValue?.formulaValue))
+    throw Error(ticket+' · Paste literal values or links in pilot inputs');
+}
+
+// submissions, custom and home are arrays of CellData[] starting at A6, A6
+// and A13. The ledger uses the same sparse game IDs as master_catalog.identity.
+function acceptedUpdate({settings, results, entries, ledger, submissions, custom, home,
+                         ingredientPrices, masters, pilotSheets}) {
+  const requests = [], added = [], receipts = [], links = {}, methods = {}, next = {...ledger};
+  const ids = new Set(), positions = new Set(), ends = {Single:4, Legendary:4, Other:4};
+  let serial = 0;
+  for (const {uid,tab,row} of Object.values(ledger)) {
+    if (!families.includes(tab) || !/^PT-\d+$/.test(uid) || !Number.isInteger(row) || row<5 ||
+        ids.has(uid) || positions.has(tab+row)) throw Error('Invalid master ledger');
+    ids.add(uid);
+    positions.add(tab+row);
+    ends[tab] = Math.max(ends[tab],row);
+    serial = Math.max(serial,Number(uid.slice(3)));
+  }
+  const effects = results.effects, order = settings.order.map(name=>effects.indexOf(name));
+  if (new Set(order).size!==41 || order.length!==41 || order.includes(-1)) throw Error('Check effect order');
+  const presets = new Map(), legendary = new Map();
+  // The last recipe in a legendary slot can be retired. The game preset
+  // still exists even when no record for it is currently on the sheet.
+  for (const [code,tiers] of results.legendary||[]) {
+    presets.set(readable(code),tiers);
+    legendary.set(vectorKey(tiers),code);
+  }
+  for (const [,,,code,,,tiers] of entries) if (code) {
+    presets.set(readable(code),tiers);
+    legendary.set(vectorKey(tiers),code);
+  }
+  const rates = home.map(row=>[literal(row[2]),literal(row[4])]);
+  if (rates.length!==5 || ingredientPrices.length!==58 ||
+      [...rates.flat(),...ingredientPrices].some(v=>!Number.isFinite(v)||v<=0))
+    throw Error('Expected five home presets and 58 ingredient prices');
+  const tickets = new Set(), customById = new Map();
+  const paired = custom.some(r=>r?.[0]?.formattedValue==='Final');
+  if (pilotSheets && !paired) throw Error('Missing Final rows in pilot');
+  for (let i=0;i<custom.length;i+=paired?2:1) {
+    const row=custom[i] || [];
+    const id = row[0]?.formattedValue;
+    if (!id && paired) {
+      const below=custom[i+1] || [];
+      if ([row[0],row[1],row[2],...row.slice(8,49)].some(c=>c?.userEnteredValue) ||
+          (below[0]?.formattedValue!=='Final' && below.some(c=>c?.userEnteredValue || c?.formattedValue)))
+        throw Error('Unnumbered effect inputs');
+      continue;
+    }
+    if (!/^SUB-\d+$/.test(id) || customById.has(id)) throw Error('Missing or duplicate custom ticket');
+    const final = paired ? custom[i+1] : null;
+    if (paired && final?.[0]?.formattedValue!=='Final') throw Error('Broken effect row pair');
+    customById.set(id,{row,final,effectRow:i+6});
+  }
+  for (const [offset,row] of submissions.entries()) {
+    if (!row || !row.some(c=>c?.userEnteredValue || c?.formattedValue)) continue;
+    const ticket = literal(row[0]), source = offset+6;
+    if (!/^SUB-\d+$/.test(ticket) || tickets.has(ticket)) throw Error('Missing or duplicate submission ticket');
+    tickets.add(ticket);
+    // A status formula or a self-filled draft cannot authorize publication.
+    if (literal(row[1])!=='Accepted') continue;
+    const fail = msg => {throw Error(ticket+' · '+msg)};
+    const quantity = (c,max=Number.MAX_SAFE_INTEGER) => {
+      const n = literal(c);
+      if (c?.userEnteredValue?.formulaValue || (n!=='' &&
+          (!/^\d+$/.test(String(n)) || !Number.isSafeInteger(Number(n)) || Number(n)>max)))
+        fail('Invalid tier or quantity');
+      return Number(n);
+    };
+    // C is a generated display label. Only the editor holds recipe inputs.
+    const {row:detail,final,effectRow} = customById.get(ticket)||{};
+    if (!detail || detail[1]?.userEnteredValue?.formulaValue || detail[2]?.userEnteredValue?.formulaValue)
+      fail('Check the effect editor row');
+    if (paired) checkPilotApproval(pilotSheets,ticket,source,effectRow,row,detail);
+    // In paired editors C only controls navigation. Older sheets used it as tier.
+    const selection = literal(detail[1]), tier = paired ? '' : literal(detail[2]);
+    const base = ['Water','Oil','Wine'].indexOf(literal(row[4]));
+    if (base<0) fail('Missing map');
+    const vector = Array(41).fill(0);
+    if (selection!=='' || tier!=='') {
+      let start;
+      if ((tier==='M'||tier==='') && presets.has(selection)) start=presets.get(selection);
+      else if (tier==='' && typeof selection==='string') {
+        const pick=/^(.+) (I{1,3})$/.exec(selection);
+        if (pick && effects.includes(pick[1])) start=[[effects.indexOf(pick[1]),pick[2].length]];
+      } else if (effects.includes(selection) && [1,2,3].includes(Number(tier))) {
+        start=[[effects.indexOf(selection),Number(tier)]];
+      }
+      if (!start) fail('Missing effects or incorrect preset');
+      for(const [i,n] of start) vector[i]=n;
+    }
+    order.forEach((k,i)=>{
+      const input=detail[8+i], n=quantity(input,3);
+      if (literal(input)!=='') {
+        if (!paired && (selection!=='' || tier!=='')) fail('Choose quick entry or manual tiers, not both');
+        vector[k]=n; // An explicit 0 suppresses the inherited tier.
+      }
+      if (paired) {
+        const result=final[8+i];
+        const displayed=result?.effectiveValue?.numberValue ?? result?.formattedValue ?? '';
+        if(result?.effectiveValue?.errorValue || Number(displayed)!==vector[k])
+          fail('Final tiers differ from the editor inputs');
+      }
+    });
+    const tiers=sparse(vector);
+    if (!tiers.length) fail('Missing effects or incorrect preset');
+    const amounts = Array.from({length:63},(_,i)=>quantity(row[20+i]));
+    if (!amounts.some(Boolean)) fail('No inputs');
+    const herbs = sparse(amounts.slice(0,58)), salts = sparse(amounts.slice(58));
+    if (!herbs.length && !amounts[62]) fail("Zero ingredients require Philosopher's Salt");
+    const fx = vectorKey(tiers), code = legendary.get(fx) || null;
+    const tab = tiers.length===1 ? 'Single' : code ? 'Legendary' : 'Other';
+    const key = [base,fx,vectorKey(herbs),vectorKey(salts)].join('|');
+    const prior = next[key], destination = prior || {
+      tab,row:++ends[tab],uid:'PT-'+String(++serial).padStart(5,'0')
+    };
+    const {uid,row:target} = destination;
+    if (prior && (prior.tab!==tab || (ledger[key] && masters[tab].ids[target-1]!==uid)))
+      fail('Master ID mismatch');
+    // Discord posts and Plotter maps are independent parts of the instructions.
+    // Prefer the actual hyperlink when a bound script shortens the displayed URL.
+    for (const [index,store] of [[3,methods],[11,links]]) {
+      const field = row[index];
+      const url = field?.hyperlink || literal(field);
+      if ((field?.userEnteredValue?.formulaValue && !field.hyperlink) ||
+          (url && !/^https?:\/\/[^\s/]+(?:[/?#][^\s]*)?$/i.test(url))) fail('Invalid instruction URL');
+      if (url) store[ticket] = url;
+    }
+    if (!prior) {
+      const master = masters[tab];
+      if (target<=master.lastUsedRow) fail('Destination must be an unused row');
+      const gold = herbs.reduce((s,[i,n])=>s+n*ingredientPrices[i],0)
+                 + salts.reduce((s,[i,n])=>s+n*rates[i][0],0);
+      const eq = herbs.reduce((s,[,n])=>s+n,0) + salts.reduce((s,[i,n])=>s+n*rates[i][1],0);
+      added.push([uid,tab,target,code,[ticket],base,tiers,herbs,salts,eq,gold]);
+      next[key] = destination;
+    }
+    receipts.push({ticket,source,uid,target,tab,status:prior?'Duplicate':'Filed'});
+  }
+  if (paired && (tickets.size!==customById.size || [...tickets].some(id=>!customById.has(id))))
+    throw Error('Mismatched ticket sets');
+  for (const tab of families) {
+    if (ends[tab]===undefined || !added.some(e=>e[1]===tab)) continue;
+    const plan = masterPlan(settings,added,results,links,tab,methods), m = masters[tab];
+    if (ends[tab]>m.rowCount) {
+      requests.push({appendDimension:{sheetId:plan.id,dimension:'ROWS',length:ends[tab]-m.rowCount}});
+      requests.push({updateDimensionProperties:{range:{sheetId:plan.id,dimension:'ROWS',
+        startIndex:m.rowCount,endIndex:ends[tab]},properties:{pixelSize:40},fields:'pixelSize'}});
+      for (const pasteType of ['PASTE_FORMAT','PASTE_DATA_VALIDATION'])
+        requests.push({copyPaste:{source:cells(plan.id,m.rowCount,1,134),pasteType,
+          destination:{...cells(plan.id,m.rowCount+1,1,134),endRowIndex:ends[tab]}}});
+    }
+    requests.push(...publishRows(plan,m.ids,{append:true}));
+    requests.push(...amountRule(plan.id,added.find(e=>e[1]===tab)[2],ends[tab]));
+  }
+  for (const {ticket,source,target,tab,status} of receipts) {
+    // The remaining six codes are explicitly supplied by contributors.
+    if (status==='Filed') requests.push({copyPaste:{source:cells(submissionId,source,15,20),
+      destination:cells(sheetId(tab),target,128,133),pasteType:'PASTE_VALUES'}});
+    // Sheets API writes do not run the owner's edit trigger. Close the approval
+    // receipt in the same batch, without touching any threaded comments.
+    if (paired) requests.push({updateCells:{range:cells(submissionId,source,1),fields:'note',
+      rows:[{values:[{note:'PyTome · '+ticket+' · Locked on both tabs.'}]}]}});
+    requests.push({updateCells:{range:cells(submissionId,source,2),fields:'userEnteredValue',
+      rows:[{values:[{userEnteredValue:{stringValue:status}}]}]}});
+  }
+  return {requests,added,receipts,links,methods,ledger:next};
+}
+
+module.exports = {acceptedUpdate,amountRule,quickChoices,newEntryFormula};

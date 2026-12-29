@@ -1,0 +1,299 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {deflateSync} = require('node:zlib');
+const vm = require('node:vm');
+const {buildPilot} = require('../tools/build_tome_pilot.cjs');
+const {retireSubmission} = require('../tools/tome_queue.cjs');
+const id = 'pilot-test-workbook-0000000001';
+const source = buildPilot(id);
+const subId = 722406340, fxId = 722406341;
+const cell = s=>({formattedValue:s,userEnteredValue:{stringValue:s}});
+const names = ['Windbloom',...Array.from({length:57},(_,i)=>'Item '+i),
+  'Void Salt','Moon Salt','Sun Salt','Life Salt',"Philosopher's Salt"];
+const route = {datasetId:'test',potionBaseId:'wine',plotItems:[
+  {type:'add-ingredient',ingredientId:'Windbloom'}, {type:'void-salt',grains:100},
+  {type:'add-rotation-salt',salt:'moon',grains:6},{type:'add-rotation-salt',salt:'sun',grains:17}
+]};
+const url = 'https://beta.potionous.app/plotter?data='+
+  Buffer.concat([Buffer.from([1]),deflateSync(JSON.stringify(route))]).toString('base64url');
+
+function fixture() {
+  function tab(sheetId,name) {
+    return {properties:{sheetId,title:name},data:[{rowData:[]}],protectedRanges:[{
+      protectedRangeId:sheetId+10,range:{sheetId},description:'PyTome pilot · '+name,
+      editors:{users:['owner']},requestingUserCanEdit:true,unprotectedRanges:[]}]};
+  }
+  const sub=tab(subId,'Submission'), fx=tab(fxId,'Custom Effects');
+  const book={spreadsheetId:id,sheets:[fx,sub]};
+  function set(sheet,row,col,value) {
+    const line=sheet.data[0].rowData[row-1] ??= {values:[]};
+    line.values[col-1]=typeof value==='string'?cell(value):value;
+  }
+  for(const [sheet,headers] of [
+    [sub,{1:'Ticket',2:'Review',4:'Method',5:'Map',12:'Plotter URL',14:'Amount',21:'01',78:'58',79:'Void',83:'Philo'}],
+    [fx,{2:'Quick pick',3:'Find effect',9:'01',49:'41'}]
+  ]) for(const [col,s] of Object.entries(headers)) set(sheet,5,Number(col),s);
+  names.forEach((name,i)=>set(sub,3,21+i,name));
+  for (let i=1;i<=100;i++) {
+    const ticket='SUB-'+String(i).padStart(3,'0');
+    set(sub,i+5,1,ticket);
+    set(sub,i+5,2,{userEnteredValue:{formulaValue:'=IF(C'+(i+5)+'="Add effects","","Pending")'}});
+    // Reverse the effect pairs to exercise lookup by ticket, even after sorting.
+    const row=206-i*2;
+    set(fx,row,1,ticket);
+    set(fx,row+1,1,'Final');
+  }
+  const triggers=[], batches=[];
+  let locked=false;
+  const context={
+    Utilities:{base64DecodeWebSafe:s=>Buffer.from(s,'base64url'),
+      newBlob:b=>({getDataAsString:()=>Buffer.from(b).toString()})},
+    LockService:{getScriptLock:()=>({tryLock:()=>{assert.equal(locked,false);return locked=true},
+      releaseLock:()=>{locked=false}})},
+    Sheets:{Spreadsheets:{
+      get(key,params) {
+        assert.equal(key,id);
+        assert.ok(params.ranges.every(r=>/^'(Submission|Custom Effects)'!/.test(r)));
+        return structuredClone(book);
+      },
+      batchUpdate({requests},key) {
+        assert.equal(key,id);
+        assert.equal(locked,true);
+        batches.push(requests);
+        for(const {updateProtectedRange:p,updateCells:c,updateDimensionProperties:dim} of requests) {
+          if (dim) continue;
+          if(p) {
+            assert.equal(p.fields,'unprotectedRanges');
+            const q=p.protectedRange;
+            const gate=book.sheets.find(s=>s.properties.sheetId===q.range.sheetId).protectedRanges[0];
+            assert.equal(gate.protectedRangeId,q.protectedRangeId);
+            gate.unprotectedRanges=q.unprotectedRanges;
+          } else {
+            const sheet=c.range.sheetId===subId?sub:fx;
+            c.rows[0].values.forEach((v,i)=>{
+              const col=c.range.startColumnIndex+i, line=sheet.data[0].rowData[c.range.startRowIndex].values;
+              const next={...line[col],...v};
+              if (c.fields.includes('userEnteredValue')) {
+                next.userEnteredValue=v.userEnteredValue;
+                next.formattedValue=v.userEnteredValue?.stringValue ||
+                  v.userEnteredValue?.formulaValue?.match(/SUB-\d+/)?.[0] || '';
+              }
+              if (c.fields.includes('note')) next.note=v.note;
+              set(sheet,c.range.endRowIndex,col+1,next);
+            });
+          }
+        }
+      }
+    }},
+    ScriptApp:{EventType:{ON_EDIT:'EDIT'},getProjectTriggers:()=>triggers,
+      newTrigger:fn=>({forSpreadsheet:key=>({onEdit:()=>({create:()=>triggers.push({
+        getHandlerFunction:()=>fn,getEventType:()=>'EDIT',getTriggerSourceId:()=>key
+      })})})}),deleteTrigger:t=>triggers.splice(triggers.indexOf(t),1)}
+  };
+  vm.runInNewContext(source,context);
+  const edit=(col,value,row=105)=>({range:{getSheet:()=>({getSheetId:()=>subId}),
+    getColumn:()=>col,getRow:()=>row,getNumRows:()=>1,getNumColumns:()=>1},
+    source:{getId:()=>id},value});
+  const model=()=>context.pilotModel_(book);
+  return {sub,fx,book,set,context,triggers,batches,edit,model};
+}
+
+test('installer is idempotent and opens all drafts, independent of their IDs',()=>{
+  const {context:c,triggers,batches,model}=fixture();
+  assert.doesNotMatch(source,/UrlFetchApp|SpreadsheetApp|@OnlyCurrentDoc|function onOpen|function onEdit|__PRIVATE_COPY_ID__/);
+  triggers.push({getHandlerFunction:()=>'unrelated'});
+  c.installTomePilot();
+  c.installTomePilot();
+  assert.equal(triggers.length,2);
+  assert.equal(batches.length,1);
+  const m=model();
+  assert.equal(m.tickets.filter(t=>t.open).length,100);
+  assert.equal(m.tickets.find(t=>t.id==='SUB-042').locked,false);
+  assert.equal(m.tickets.find(t=>t.id==='SUB-043').open,true);
+  for(const t of m.tickets) {
+    assert.equal(t.open,!t.locked);
+    for(let col=1;col<=90;col++) assert.equal(m.sub.intersects(t.r,col,col),
+      t.open && ([4,5,12,13].includes(col)||(col>=15&&col<=83)));
+    for(let col=1;col<=96;col++) assert.equal(m.fx.intersects(t.er,col,col),
+      t.open && ([2,3].includes(col)||(col>=9&&col<=49)));
+    assert.equal(m.fx.intersects(t.er+1,1,96),false);
+  }
+  c.stopTomePilot();
+  assert.equal(triggers.length,1);
+  assert.equal(batches.length,1);
+});
+
+test('only a previously frozen pair receives an approval receipt, and reopening clears it',()=>{
+  const {sub,set,edit,context:c,model,batches}=fixture();
+  c.installTomePilot();
+  function status(next) {
+    set(sub,105,2,next);
+    c.tomePilotEdit(edit(2,'stale event'));
+    return model().sub.cell(105,1).note;
+  }
+  assert.match(status('Accepted'),/Select Reviewing/);
+  assert.equal(model().tickets.at(-1).locked,true);
+  assert.equal(status('Needs edits'),'');
+  assert.match(status('Reviewing'),/Locked for review/);
+  assert.equal(batches.at(-1).length,3);
+  assert.equal(model().fx.intersects(6,2,2),false);
+  assert.equal(model().fx.intersects(8,2,2),true);
+  assert.match(status('Accepted'),/Accepted after locking/);
+  for(const s of ['Filed','Duplicate','Declined','Unexpected']) {
+    status(s);
+    assert.equal(model().tickets.at(-1).locked,true);
+  }
+  status('Pending');
+  assert.equal(model().tickets.at(-1).locked,false);
+  status({userEnteredValue:{formulaValue:'="Pending"'},formattedValue:'Pending'});
+  assert.equal(model().tickets.at(-1).locked,true);
+});
+
+test('first paste fills herbs and estimated salts, ignoring stale inputs, wrong files and closed rows',()=>{
+  const {context:c,edit,set,sub,model,batches}=fixture();
+  c.installTomePilot();
+  set(sub,105,12,url);
+  set(sub,105,80,{userEnteredValue:{numberValue:0}});
+  set(sub,105,81,{userEnteredValue:{numberValue:9}});
+  const event=edit(12,url);
+  c.tomePilotEdit({...event,source:{getId:()=>'another-file'}});
+  c.tomePilotEdit({...event,oldValue:'already filled'});
+  c.tomePilotEdit({...event,range:{...event.range,getNumRows:()=>2}});
+  c.tomePilotEdit(edit(12,url+'wrong'));
+  set(sub,47,2,'Filed');
+  set(sub,47,12,url);
+  c.tomePilotEdit(edit(12,url,47));
+  set(sub,105,2,'Reviewing');
+  c.tomePilotEdit(event);
+  assert.equal(batches.length,1);
+  set(sub,105,2,'Pending');
+  const original=c.Sheets.Spreadsheets.get;
+  let reads=0;
+  c.Sheets.Spreadsheets.get=(...args)=>{
+    if (++reads===2) set(sub,105,5,'Oil');
+    return original(...args);
+  };
+  c.tomePilotEdit(event);
+  assert.equal(batches.length,1);
+  c.tomePilotEdit(event);
+  c.tomePilotEdit(event);
+  assert.equal(batches.length,2);
+  assert.equal(batches[1].length,2);
+  assert.equal(model().sub.display(105,5),'Oil');
+  assert.equal(model().sub.cell(105,21).userEnteredValue.numberValue,1);
+  assert.equal(model().sub.cell(105,79).userEnteredValue.numberValue,100);
+  assert.equal(model().sub.cell(105,80).userEnteredValue.numberValue,0);
+  assert.equal(model().sub.cell(105,81).userEnteredValue.numberValue,9);
+  for (const col of [82,83]) assert.equal(model().sub.cell(105,col).userEnteredValue,undefined);
+  set(sub,104,12,url);
+  c.tomePilotEdit(edit(12,url,104));
+  assert.deepEqual([79,80,81].map(col=>model().sub.cell(104,col).userEnteredValue.numberValue),[100,6,17]);
+});
+
+test('only explicit confirmation clears the matching open inputs on both tabs',()=>{
+  const {sub,fx,set,edit,context:c,model,batches}=fixture();
+  c.installTomePilot();
+  const e=edit(3,'Confirm withdrawal',6);
+  e.range.getSheet=()=>({getSheetId:()=>fxId});
+  set(fx,6,3,e.value);
+  set(fx,6,9,'2');
+  set(sub,105,12,url);
+  set(sub,105,79,'7');
+  set(sub,104,12,'other');
+  c.tomePilotEdit(e);
+  e.oldValue='Withdraw draft';
+  set(sub,105,2,'Reviewing');
+  c.tomePilotEdit(e);
+  assert.equal(batches.length,1);
+  set(sub,105,2,'Pending');
+  c.tomePilotEdit(e);
+  assert.equal(batches[1].length,5);
+  assert.equal(model().sub.display(105,1),'SUB-100');
+  assert.equal(model().sub.display(105,2),'Pending');
+  assert.equal(model().sub.display(104,12),'other');
+  for (const [tab,r,col] of [['fx',6,3],['fx',6,9],['sub',105,12],['sub',105,79]])
+    assert.equal(model()[tab].cell(r,col).userEnteredValue,undefined);
+  c.tomePilotEdit(e);
+  assert.equal(batches.length,2);
+});
+
+test('holes do not prevent withdrawal on a migrated ticket or import on a later row',()=>{
+  const {sub,fx,set,context:c,model,edit}=fixture();
+  for (const id of [2,15,48]) {
+    set(sub,5+id,1,{});
+    set(sub,5+id,2,{});
+    set(fx,206-2*id,1,{});
+  }
+  set(sub,6,2,'Pending');
+  set(sub,6,4,'Test method');
+  set(sub,8,4,'Another recipe');
+  c.installTomePilot();
+  assert.equal(model().tickets.length,97);
+  assert.equal(model().sub.intersects(7,4,5),false);
+  assert.equal(model().fx.intersects(202,2,3),false);
+  const e=edit(3,'Confirm withdrawal',204);
+  e.oldValue='Withdraw draft';
+  e.range.getSheet=()=>({getSheetId:()=>fxId});
+  set(fx,204,3,e.value);
+  c.tomePilotEdit(e);
+  assert.equal(model().sub.display(6,4),'');
+  assert.equal(model().sub.display(8,4),'Another recipe');
+  assert.equal(model().sub.display(6,1),'SUB-001');
+  set(sub,105,12,url);
+  c.tomePilotEdit(edit(12,url));
+  assert.equal(model().sub.cell(105,79).userEnteredValue.numberValue,100);
+  set(sub,105,2,'Reviewing');
+  c.syncTomePilot();
+  assert.ok(model().tickets.find(t=>t.id==='SUB-100').locked);
+});
+
+test('retirement compacts independently ordered grids and locks the now unnumbered tail',()=>{
+  const {sub,fx,set,context:c,model}=fixture();
+  for (let er=6;er<=204;er+=2) {
+    const id=fx.data[0].rowData[er-1].values[0].formattedValue;
+    set(fx,er,1,{formattedValue:id,userEnteredValue:{formulaValue:'=HYPERLINK("'+id+'","'+id+'")'}});
+  }
+  set(sub,105,14,{userEnteredValue:{formulaValue:'=1'}});
+  set(fx,204,54,{userEnteredValue:{formulaValue:'=1'}});
+  set(fx,205,9,{userEnteredValue:{formulaValue:'=1'}});
+  set(sub,44,4,'method');
+  set(fx,132,9,'2');
+  set(sub,43,2,'Declined');
+  set(sub,47,2,'Filed');
+  c.installTomePilot();
+  assert.throws(()=>retireSubmission(model(),'SUB-044',c.pilotAccess_),/Lock/);
+  const plan=retireSubmission(model(),'SUB-038',c.pilotAccess_);
+  c.pilotMutex_(()=>c.pilotApply_(plan.requests));
+  const m=model();
+  assert.equal(m.tickets.length,99);
+  assert.equal(m.tickets.filter(t=>t.open).length,98);
+  const first=m.tickets.find(t=>t.id==='SUB-043');
+  assert.equal(first.r,47);
+  set(fx,first.er,3,'Confirm withdrawal');
+  assert.equal(c.pilotWithdrawal_(model(),first.er).id,'SUB-043');
+  assert.equal(c.pilotWithdrawal_(model(),m.tickets.find(t=>t.id==='SUB-042').er),null);
+  assert.equal(m.tickets.some(t=>t.id==='SUB-038'),false);
+  assert.equal(m.sub.display(43,1),'SUB-039');
+  assert.equal(m.sub.display(43,4),'method');
+  assert.equal(m.fx.display(130,1),'SUB-037');
+  assert.equal(m.fx.display(130,9),'2');
+  assert.equal(m.sub.intersects(105,1,90),false);
+  assert.equal(m.fx.intersects(204,1,96),false);
+  assert.equal(c.pilotReview_(m).length,0);
+});
+
+test('wrong tabs, invalid tickets, unsafe protection or headers stop before any write',()=>{
+  for (const damage of [
+    f=>f.book.spreadsheetId='another-file', f=>f.set(f.fx,7,1,'Changed'),
+    f=>f.set(f.sub,105,1,'SUB-001'), f=>f.set(f.sub,5,12,'Other'),
+    f=>f.fx.protectedRanges[0].warningOnly=true,
+    f=>f.sub.protectedRanges[0].editors.domainUsersCanEdit=true,
+    f=>f.sub.protectedRanges[0].unprotectedRanges.push({sheetId:subId,startRowIndex:5,startColumnIndex:1,endRowIndex:10,endColumnIndex:2})
+  ]) {
+    const f=fixture();
+    damage(f);
+    assert.throws(()=>f.context.installTomePilot());
+    assert.equal(f.batches.length,0);
+    assert.equal(f.triggers.length,0);
+  }
+});

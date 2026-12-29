@@ -150,7 +150,11 @@ class Recipe:
 def infer_dull_lowlander_recipes(
     recipes: Iterable[Recipe],
 ) -> dict[tuple[PotionBases, Effects, Ingredients], Recipe]:
-    """Select a salt-free recipe by tier, then fewer side effects, then lower quantity."""
+    """Rank salt-free routes by the target tier, then by ingredient quantity.
+
+    A player can collect each target independently, even when the route
+    offers more than five tiers in total.
+    """
     selected = {}
     ranks = {}
     for recipe in recipes:
@@ -160,10 +164,11 @@ def infer_dull_lowlander_recipes(
         if len(herbs) != 1:
             continue
         ingredient = Ingredients(herbs[0])
-        effects = [i for i, tier in enumerate(recipe.effect_tier_list) if tier > 0]
-        for idx in effects:
+        for idx, tier in enumerate(recipe.effect_tier_list):
+            if tier <= 0:
+                continue
             key = recipe.base, Effects(idx), ingredient
-            rank = (recipe.effect_tier_list[idx], -len(effects), -recipe.ingredient_num_list[ingredient])
+            rank = (tier, -recipe.ingredient_num_list[ingredient])
             if key not in ranks or rank > ranks[key]:
                 selected[key] = recipe
                 ranks[key] = rank

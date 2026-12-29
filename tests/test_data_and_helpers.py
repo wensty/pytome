@@ -51,14 +51,13 @@ class HelperTests(unittest.TestCase):
 
 
 class DullLowlanderTests(unittest.TestCase):
-    def test_ranking_prefers_tier_then_fewer_effects_then_lower_amount(self):
-        weak = recipe(effects={"Healing": 1}, ingredients={"Lifeleaf": 1})
-        mixed = recipe(effects={"Healing": 3, "Fire": 1}, ingredients={"Lifeleaf": 1})
-        costly = recipe(ingredients={"Lifeleaf": 4})
-        best = recipe(ingredients={"Lifeleaf": 2})
-        key = (PotionBases.Water, Effects.Healing, Ingredients.Lifeleaf)
-        selected = _infer_dull_lowlander_recipes([weak, mixed, costly, best])
-        self.assertEqual(selected[key], best)
+    def test_ranking_uses_only_target_tier_and_quantity(self):
+        weak = recipe(effects={"Healing": 1}, ingredients={"Lifeleaf": 0.5})
+        mixed = recipe(effects={"Healing": 3, "Fire": 3}, ingredients={"Lifeleaf": 1})
+        single = recipe(effects={"Healing": 3}, ingredients={"Lifeleaf": 2})
+        selected = _infer_dull_lowlander_recipes([weak, single, mixed])
+        for target in (Effects.Healing, Effects.Fire):
+            self.assertEqual(selected[PotionBases.Water, target, Ingredients.Lifeleaf], mixed)
 
     def test_fractional_amounts_are_ranked_and_displayed(self):
         expensive = recipe(ingredients={"Lifeleaf": 1.9})
