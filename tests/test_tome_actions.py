@@ -1,9 +1,11 @@
 import json
+from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlsplit
 
 from tools.tome_actions import REPO, SCOPE, publish, run_job
-from tools.connect_tome_actions import install
+from tools.connect_tome_actions import AUTH_URL, authorize, install
 
 
 class ScheduledRefreshTests(unittest.TestCase):
@@ -24,6 +26,42 @@ class ScheduledRefreshTests(unittest.TestCase):
                        dict(GITHUB_REPOSITORY="other/fork"), dict(TOME_REFRESH_MODE="dry-run")):
             with self.assertRaises(PermissionError):
                 publish(dict(self.env, TOME_PUBLISH="true", **change))
+
+    def test_desktop_picker_limits_selection_and_checks_callback_before_exchange(self):
+        try:
+            from google_auth_oauthlib.flow import InstalledAppFlow
+        except ImportError:
+            self.skipTest("Desktop OAuth is installed in the refresh workflow")
+        book = self.env["TOME_SHEET_ID"]
+        cfg = dict(installed=dict(client_id="desktop", client_secret="test", token_uri="https://oauth2.googleapis.com/token",
+                                  auth_uri="https://accounts.google.com/o/oauth2/auth"))
+        creds = SimpleNamespace(refresh_token="test", token="test", granted_scopes=[SCOPE])
+
+        def simulate(flow, host, port, timeout_seconds, authorization_prompt_message, success_message, **kwargs):
+            self.assertEqual((host, port), ("127.0.0.1", 0))
+            flow.redirect_uri = "http://127.0.0.1:12345/"
+            url, _ = flow.authorization_url(**kwargs)
+            self.assertEqual(url.split("?")[0], AUTH_URL)
+            query = parse_qs(urlsplit(url).query)
+            for key, expected in dict(scope=SCOPE, file_ids=book, trigger_onepick="true", access_type="offline",
+                                      prompt="consent", code_challenge_method="S256").items():
+                self.assertEqual(query[key], [expected])
+            callback = "https://127.0.0.1:12345/?code=test&"
+            with patch.object(InstalledAppFlow, "fetch_token") as exchange:
+                for suffix in ("", "picked_file_ids=other", f"picked_file_ids={book},other",
+                               f"picked_file_ids={book}&picked_file_ids=", f"error=denied&picked_file_ids={book}"):
+                    with self.assertRaises(PermissionError):
+                        flow.fetch_token(authorization_response=callback + suffix)
+                exchange.assert_not_called()
+                flow.fetch_token(authorization_response=callback + "picked_file_ids=" + book)
+                exchange.assert_called_once()
+            return creds
+
+        with patch.object(InstalledAppFlow, "run_local_server", simulate):
+            self.assertIs(authorize(cfg, book), creds)
+            creds.granted_scopes.append("unexpected")
+            with self.assertRaises(PermissionError):
+                authorize(cfg, book)
 
     def test_setup_rotates_secrets_through_stdin_and_dispatches_a_read_only_check(self):
         launch = Mock()

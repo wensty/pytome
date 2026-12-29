@@ -1,15 +1,10 @@
 """Authorize only the selected workbook and install GitHub Actions secrets locally."""
 import argparse
-from getpass import getpass
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
-import re
-import secrets
 import subprocess
 import sys
-import time
-import webbrowser
+from urllib.parse import parse_qs, urlsplit
 
 if __package__:
     from .tome_actions import REPO, SCOPE, TOKEN_URL
@@ -19,71 +14,33 @@ else:
     from tome_admin import ROOT, bound_copy, verify_owner
 
 
-def picker(book, project, key, token):
-    """Serve a one-use Picker page on loopback. Only the selected ID comes back."""
-    path = "/" + secrets.token_urlsafe(32)
-    config = json.dumps(dict(project=project, key=key, token=token, book=book)).replace("<", r"\u003c")
-    page = """<!doctype html><meta charset=utf-8><title>Tome · Google authorization</title>
-<body style="font:18px system-ui;margin:4em;color:#492717;background:#f2dfbe">
-<h2>Choose the V3.11 workbook you own</h2><p id="info">Opening Google Picker…</p>
-<script src="https://apis.google.com/js/api.js"></script>
-<script>
-const config = CONFIG;
-const info = document.getElementById('info');
-gapi.load('picker', () => {
-  const view = new google.picker.DocsView(google.picker.ViewId.SPREADSHEETS)
-    .setOwnedByMe(true).setQuery("Alchemist's Tome V3.11");
-  new google.picker.PickerBuilder().setAppId(config.project)
-    .setDeveloperKey(config.key).setOAuthToken(config.token)
-    .setOrigin(location.origin).addView(view).setCallback(async data => {
-      if (data.action === google.picker.Action.CANCEL) {
-        await fetch(location.pathname, {method:'POST',body:'cancel'});
-        info.textContent = 'Cancelled. Close this tab.'; return;
-      }
-      if (data.action !== google.picker.Action.PICKED) return;
-      const valid = data.docs.length === 1 && data.docs[0].id === config.book;
-      await fetch(location.pathname, {method:'POST',body:valid ? config.book : 'cancel'});
-      info.textContent = valid ? 'Return to your terminal for verification.' :
-        'Unexpected file. No credentials sent to GitHub. Revoke this grant in your Google account.';
-    }).build().setVisible(true);
-});
-</script>""".replace("CONFIG", config).encode("utf-8")
-    result = []
+AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *args):
-            pass
 
-        def do_GET(self):
-            if self.path != path or self.headers.get("Host") != "127.0.0.1:8765":
-                self.send_error(404)
-                return
-            self.send_response(200)
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Referrer-Policy", "strict-origin")
-            self.send_header("X-Frame-Options", "DENY")
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.end_headers()
-            self.wfile.write(page)
+def authorize(cfg, book):
+    """Select the pinned file inside Google's desktop OAuth consent flow."""
+    from google_auth_oauthlib.flow import InstalledAppFlow
 
-        def do_POST(self):
-            if self.path != path or self.headers.get("Origin") != "http://127.0.0.1:8765":
-                self.send_error(403)
-                return
-            selected = self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 120))
-            result.append(selected == book.encode("ascii"))
-            self.send_response(204)
-            self.end_headers()
+    class WorkbookFlow(InstalledAppFlow):
+        def fetch_token(self, **kwargs):
+            query = parse_qs(urlsplit(kwargs["authorization_response"]).query, keep_blank_values=True)
+            if "error" in query or query.get("picked_file_ids") != [book]:
+                raise PermissionError("Select only the configured workbook")
+            return super().fetch_token(**kwargs)
 
-    with HTTPServer(("127.0.0.1", 8765), Handler) as server:
-        server.timeout = 1
-        deadline = time.monotonic() + 240
-        if not webbrowser.open("http://127.0.0.1:8765" + path):
-            raise RuntimeError("Picker unavailable")
-        while not result and time.monotonic() < deadline:
-            server.handle_request()
-    if result != [True]:
-        raise RuntimeError("No matching selection")
+    # Use the documented desktop Picker endpoint even with older downloaded JSON.
+    cfg = {"installed": {**cfg["installed"], "auth_uri": AUTH_URL}}
+    flow = WorkbookFlow.from_client_config(cfg, [SCOPE], autogenerate_code_verifier=True)
+    creds = flow.run_local_server(
+        host="127.0.0.1", port=0, timeout_seconds=240, access_type="offline",
+        prompt="consent", trigger_onepick="true", file_ids=book,
+        mimetypes="application/vnd.google-apps.spreadsheet",
+        authorization_prompt_message="Sign in as the file owner and select the V3.11 workbook.",
+        success_message="Return to the terminal to check the selection and confirm setup.",
+    )
+    if not creds.refresh_token or not creds.token or set(creds.granted_scopes or creds.scopes) != {SCOPE}:
+        raise PermissionError("A dedicated per-file refresh grant is required")
+    return creds
 
 
 def install(book, client, refresh, apply, launch=subprocess.run):
@@ -102,7 +59,6 @@ def install(book, client, refresh, apply, launch=subprocess.run):
 
 
 def connect(args):
-    from google_auth_oauthlib.flow import InstalledAppFlow
     import requests
 
     book = bound_copy((ROOT / "build" / "TomePilot.gs").read_text(encoding="utf-8"))
@@ -110,26 +66,15 @@ def connect(args):
         raise ValueError("Store the desktop client outside the repository")
     cfg = json.loads(args.client.read_text(encoding="utf-8"))
     client = cfg["installed"]
-    if (client["auth_uri"] != "https://accounts.google.com/o/oauth2/auth"
+    if (client["auth_uri"] not in (AUTH_URL, "https://accounts.google.com/o/oauth2/auth")
             or client["token_uri"] != TOKEN_URL or "web" in cfg):
         raise ValueError("Use a Google desktop client")
-    project = client["client_id"].split("-")[0]
-    if not re.fullmatch(r"[0-9]+", project):
-        raise ValueError("Missing project number")
     login = subprocess.check_output(["gh", "api", "user", "--jq", ".login"], text=True, timeout=30).strip()
     if login != REPO.split("/")[0]:
         raise PermissionError("Sign in as the repository owner")
     print(f"Target https://docs.google.com/spreadsheets/d/{book}/edit")
     print(f"Repository {REPO}. Use a dedicated Google Cloud project with only this file authorized.")
-    key = getpass("Google Picker API key (used on this computer only): ").strip()
-    if not key:
-        raise ValueError("Missing Picker API key")
-    flow = InstalledAppFlow.from_client_config(cfg, [SCOPE], autogenerate_code_verifier=True)
-    creds = flow.run_local_server(host="127.0.0.1", port=0, access_type="offline", prompt="consent select_account",
-                                  timeout_seconds=240, authorization_prompt_message="Sign in in your browser.")
-    if not creds.refresh_token or not creds.token or set(creds.granted_scopes or creds.scopes) != {SCOPE}:
-        raise PermissionError("A dedicated per-file refresh grant is required")
-    picker(book, project, key, creds.token)
+    creds = authorize(cfg, book)
     verify_owner(book, creds.token, requests.get)
     headers = {"Authorization": "Bearer " + creds.token}
     response = requests.get("https://sheets.googleapis.com/v4/spreadsheets/" + book,
