@@ -63,6 +63,23 @@ function rankingIds(sheets) {
   }));
 }
 
+// Keep slot order, including repeated uses of a recipe. Headers and subtotal
+// rows between batches must never shift the remaining choices.
+function saltSlots(sheets) {
+  return [3,4].map(p=>{
+    const data=sheets.find(s=>s.properties.sheetId===baseId+p)?.data?.[0];
+    if(data?.startRow!==10 || data.startColumn!==11)throw Error('Missing salt recipe slots');
+    const rows=lines(data);
+    let offset=0;
+    return [10,23,32,47,59].map(size=>{
+      const ids=Array.from({length:size},(_,i)=>value(rows[offset+i]?.[0]));
+      if(ids.some(id=>typeof id!=='string'||!/^PT-\d+$/.test(id)))throw Error('Invalid salt recipe slot');
+      offset+=size+2;
+      return ids;
+    });
+  });
+}
+
 function verifyTargets(checks,actual,after) {
   for(const {p,r,c,oldCol,addedCol,old,next,fields} of checks){
     if(!after&&addedCol)continue;
@@ -130,8 +147,9 @@ function sheetsClient(book,token,fetcher=fetch){
     }
     const submissions=table(20),custom=table(21);
     const ssWidth=(await get([ref(3,'A1')]))[0].properties.gridProperties.columnCount;
-    const incumbents=rankingIds(await get(keyNames.flatMap((_,i)=>[
-      ref(i?i+4:2,'L5:L45'),ref(10+i,'L5:L117')]),'userEnteredValue'));
+    const winnerSheets=await get([...keyNames.flatMap((_,i)=>[
+      ref(i?i+4:2,'L5:L45'),ref(10+i,'L5:L117')]),ref(3,'L11:L189'),ref(4,'L11:L189')],'userEnteredValue');
+    const incumbents=rankingIds(winnerSheets),publishedSalts=saltSlots(winnerSheets);
     const [home,axesRows,axesCols,ss,order,ranking,priceData]=await Promise.all([
       one(0,'A13:H17'),one(1,'A5:B87'),one(1,'F3:BK3'),one(3,'M2:'+letters(ssWidth)+'2'),
       one(21,'I3:AW3'),one(2,'A5:A45'),one(0,'A47:H70','userEnteredValue')
@@ -168,7 +186,7 @@ function sheetsClient(book,token,fetcher=fetch){
     }
     const ingredientPrices=homePrices(priceData,headers[0].slice(0,58));
     return {book,submissions,custom,pilotSheets,home,order:effects,entries,routes,sizes,headers,ingredientPrices,
-      axes:{rows:axesRows.map(names),cols:names(axesCols[0])},ss:skirtColumns(ss[0],headers[0]),incumbents};
+      axes:{rows:axesRows.map(names),cols:names(axesCols[0])},ss:skirtColumns(ss[0],headers[0]),incumbents,publishedSalts};
   }
   async function checkTargets(plan,after=false){
     const checks=plan.delta?.checks||[],actual=new Map();
@@ -196,4 +214,4 @@ function sheetsClient(book,token,fetcher=fetch){
   }
   return {read,checkTargets,write,poll};
 }
-module.exports={sheetsClient,verifyTargets,tabNames,homePrices,skirtColumns,rankingIds};
+module.exports={sheetsClient,verifyTargets,tabNames,homePrices,skirtColumns,rankingIds,saltSlots};

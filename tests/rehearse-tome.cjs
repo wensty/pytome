@@ -45,6 +45,11 @@ const mock={
       for(const [j,line] of block.entries())for(const [i,c] of line.values.entries()){
         const r=row+j,k=col+i;
         if(page===20){
+          if(k===1 && fields==='note'){
+            assert.match(c.note,/Locked on both tabs/);
+            snapshot.submissions[r-6][0].note=c.note;
+            continue;
+          }
           assert.equal(k,2);
           const status=literal(c.userEnteredValue);
           snapshot.submissions[r-6][1]={...c,formattedValue:status};

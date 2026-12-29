@@ -1,6 +1,7 @@
 """Compute the English Tome from native library rows, with no desktop database writes."""
 import json
 import sys
+from dataclasses import replace
 from decimal import Decimal
 from math import ceil
 
@@ -11,7 +12,7 @@ from .ingredients import Ingredients, Salts
 from .master_catalog import LEGENDARY, family
 from .recipe_tables import RecipeTables, grains_per_input
 from .recipes import IngredientNumList, Potion, Recipe, SaltGrainList, infer_dull_lowlander_recipes
-from .salty_skirt_optimizer import solve_salt_recipes
+from .salty_skirt_optimizer import _build_order_vector, solve_salt_recipes
 from .sheet_preview import checked_rates, _effects
 
 
@@ -46,16 +47,58 @@ def unpack(entry):
     return recipe
 
 
-def solve(sources, prices):
-    # The same input order as the original pilot keeps tied batch choices reproducible.
+def preserve_order(order, ids, by_id, prices, *, baseline):
+    """Keep published slots only when the full rounded batch remains equivalent."""
+    weights = tuple(prices) if prices else (1,) * len(order.ingredient_consumption)
+    old = []
+    changes = {}
+    for i, (choice, uid) in enumerate(zip(order.choices, ids, strict=True)):
+        recipe = by_id.get(uid)
+        if recipe is None or any(t < n for t, n in zip(recipe.effect_tier_list, choice.potion_signature, strict=True)):
+            raise ValueError("Invalid published salt slot")
+        old.append(replace(choice, recipe=recipe))
+        if recipe != choice.recipe:
+            changes.setdefault((recipe, choice.recipe), []).append(i)
+    if not changes:
+        return order
+
+    def cost(batch):
+        # Compare exact input costs as well as every salt, not floating-point LP values.
+        return (sum(n * w for n, w in zip(batch.ingredient_consumption, weights, strict=True)),
+                batch.salt_consumption)
+
+    target = cost(order)
+    previous = _build_order_vector(order.target_salt, old, weights)
+    if cost(previous) == target:
+        return previous
+    if baseline:
+        raise ValueError("Published salt batch differs from the calculated baseline")
+    # A genuine improvement in one slot can coincide with a switch between
+    # tied recipes elsewhere. Repeated replacements must be rounded together.
+    for indices in changes.values():
+        trial = list(order.choices)
+        for i in indices:
+            trial[i] = old[i]
+        candidate = _build_order_vector(order.target_salt, trial, weights)
+        if cost(candidate) == target:
+            order = candidate
+    return order
+
+
+def solve(sources, prices, published=None, *, baseline=False):
     ordered = sorted(sources, key=lambda r: (_effects(r.effect_tier_list), r.base,
                                             tuple(r.ingredient_num_list), tuple(r.salt_grain_list)))
     report = solve_salt_recipes(ordered, ingredient_prices=prices)
     rates = checked_rates(report)
+    by_id = {uid: recipe for recipe, uid in sources.items()}
+    if published is not None and len(published) != len(Salts):
+        raise ValueError("Missing salt orders")
     unit = float(prices[Ingredients.Lifeleaf]) if prices else 1
     orders = []
     for salt in Salts:
         order = report.order_vectors[salt]
+        if published is not None:
+            order = preserve_order(order, published[int(salt)], by_id, prices, baseline=baseline)
         slots = []
         for choice in order.choices:
             r = choice.recipe
@@ -79,7 +122,7 @@ def ranking_key(price, uid, current):
     return price, uid not in current, int(uid[3:])
 
 
-def calculate(entries, prices, rates, reuse=None, incumbents=None):
+def calculate(entries, prices, rates, reuse=None, incumbents=None, published=None, baseline=False):
     sources = {unpack(row): row[0] for row in entries}
     if len(sources) != len(entries) or len(set(sources.values())) != len(entries):
         raise ValueError("Duplicate master recipe or ID")
@@ -130,7 +173,9 @@ def calculate(entries, prices, rates, reuse=None, incumbents=None):
         if not effect.exists_in_base(base) or tier > effect.dull_reachable_tier(base):
             raise ValueError(f"Check salt-free tiers on {sources[r]}")
         low[f'{int(base)},{int(effect)},{int(herb)}'] = [sources[r], r.ingredient_num_list[herb], tier]
-    salts = reuse or [solve(sources, None), solve(sources, prices)]
+    salts = reuse or [solve(sources, weights, slots, baseline=baseline)
+                      for weights, slots in zip((None, prices), published if published is not None else (None, None),
+                                                strict=True)]
     return dict(tables=tables, low=low, salts=salts,
                 values={sources[r]: list(map(float, cost)) for r, cost in values.items()})
 
@@ -153,7 +198,8 @@ def refresh(payload):
     if conflicts:
         raise ValueError("Review salt-free tiers and salt inputs for " + ", ".join(conflicts))
     current = payload.get('incumbents')
-    before = calculate(rows, *args, incumbents=current)
+    published = payload.get('publishedSalts')
+    before = calculate(rows, *args, incumbents=current, published=published, baseline=True)
     # The solver accepts every superset of a required tier list, including
     # multi-effect recipes which do not occur in the exact-match rankings.
     requirements = {tuple(c.potion) for stage in legendary.LEGENDARY_SALT_SUBSTANCES.values()
@@ -161,7 +207,7 @@ def refresh(payload):
     changed = any(all(t >= n for t, n in zip(r.effect_tier_list, target, strict=True))
                   for r in map(unpack, added) for target in requirements)
     after = calculate(rows + added, *args, reuse=None if changed else before['salts'],
-                      incumbents=current) if added else before
+                      incumbents=current, published=published) if added else before
     return dict(before=before, after=after, reranSolver=changed)
 
 

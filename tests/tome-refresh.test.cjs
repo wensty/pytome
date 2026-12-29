@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict');
 const test=require('node:test');
 const {execute,plan,simulate,prepare}=require('../tools/tome_refresh.cjs');
-const {sheetsClient,verifyTargets,homePrices,skirtColumns,rankingIds}=require('../tools/tome_sheets.cjs');
+const {sheetsClient,verifyTargets,homePrices,skirtColumns,rankingIds,saltSlots}=require('../tools/tome_sheets.cjs');
 const {baseId}=require('../tools/tome_results.cjs');
 const {navigationLayout}=require('../tools/tome_navigation.cjs');
 const {anchor}=require('../tools/tome_master.cjs');
@@ -35,6 +35,19 @@ test('Salty Skirt identifies columns from linked icons without name notes',()=>{
     ['Herb 0','Herb 57','Moon Salt',"Philosopher's Salt"]);
   assert.throws(()=>skirtColumns([{note:'Moon Salt'}],header),/icon/);
   assert.throws(()=>skirtColumns([icon('U'),icon('U')],header),/icon/);
+});
+test('both salt objectives keep repeated IDs and skip each pair of header rows',()=>{
+  const sheets=[4,3].map(p=>({properties:{sheetId:baseId+p},data:[{
+    startRow:10,startColumn:11,rowData:Array.from({length:179},(_,i)=>({
+      values:[v([21,22,46,47,80,81,129,130].includes(i+11)?'Total':'PT-'+p)]
+    }))
+  }]}));
+  const [materials,gold]=saltSlots(sheets);
+  assert.deepEqual(materials.map(x=>x.length),[10,23,32,47,59]);
+  assert.ok(materials.flat().every(id=>id==='PT-3'));
+  assert.ok(gold.flat().every(id=>id==='PT-4'));
+  sheets[1].data[0].rowData[178].values=[];
+  assert.throws(()=>saltSlots(sheets),/Invalid salt recipe slot/);
 });
 test('rankings are scoped by mode and metric and ignore old labels',()=>{
   const pages=[2,5,6,7,8,9,10,11,12,13,14,15].map(p=>({

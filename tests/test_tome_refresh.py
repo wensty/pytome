@@ -1,9 +1,12 @@
 import unittest
+from decimal import Decimal
 from unittest.mock import patch
 
 from _support import recipe
 from pytome.master_catalog import LEGENDARY
-from pytome.tome_refresh import ranking_key, refresh, sparse, unpack
+from pytome.ingredients import Ingredients, Salts
+from pytome.salty_skirt_optimizer import OrderRecipeChoice, _build_order_vector
+from pytome.tome_refresh import preserve_order, ranking_key, refresh, sparse, unpack
 
 
 def entry(item, tab="Single", ticket="SUB-005"):
@@ -12,6 +15,36 @@ def entry(item, tab="Single", ticket="SUB-005"):
 
 
 class RefreshTests(unittest.TestCase):
+    def test_keep_equivalent_published_salt_slots_without_losing_an_improvement(self):
+        first = recipe(ingredients={"Windbloom": 1})
+        other = recipe(ingredients={"Lifeleaf": 1})
+        old = recipe(ingredients={"Waterbloom": 1}, salts={"Sun": 10})
+        new = recipe(ingredients={"Waterbloom": 1}, salts={"Sun": 6})
+        books = {"first": first, "old": old, "new": new}
+        weights = (1,) * len(Ingredients)
+
+        def batch(*items):
+            return _build_order_vector(Salts.Void, [
+                OrderRecipeChoice("test", tuple(item.effect_tier_list), item) for item in items
+            ], weights)
+
+        prior = ["first", "first", "old"]
+        # Substituting only one of the two tied slots would cost an extra
+        # ingredient after rounding (3 + 3 instead of 5).
+        baseline = preserve_order(batch(other, other, old), prior, books, None, baseline=True)
+        self.assertEqual(baseline, batch(first, first, old))
+        updated = preserve_order(batch(other, other, new), prior, books, None, baseline=False)
+        self.assertEqual(updated, batch(first, first, new))
+        with self.assertRaisesRegex(ValueError, "baseline"):
+            preserve_order(batch(other, other, new), prior, books, None, baseline=True)
+        prices = [Decimal("1.00")] * len(Ingredients)
+        prices[Ingredients.Windbloom] = Decimal("1.01")
+        selected = preserve_order(batch(other), ["first"], books, prices, baseline=False)
+        self.assertEqual(selected.choices[0].recipe, other)
+        for uid in ("missing", "weak"):
+            with self.assertRaisesRegex(ValueError, "slot"):
+                preserve_order(batch(first), [uid], {"weak": recipe(effects={"Healing": 2})}, None, baseline=True)
+
     def test_tie_uses_current_id_only_at_the_best_cost(self):
         current = {"PT-00012"}
         self.assertLess(ranking_key(9, "PT-00025", current), ranking_key(10, "PT-00012", current))

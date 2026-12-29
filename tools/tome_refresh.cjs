@@ -87,7 +87,7 @@ function plan(snapshot,{audit=false,schema=python(),compute=python}={}) {
   let calculation, delta;
   if (added.length || audit) {
     calculation=compute({entries:archive.entries,added,prices:snapshot.ingredientPrices,rates,
-      incumbents:snapshot.incumbents});
+      incumbents:snapshot.incumbents,publishedSalts:snapshot.publishedSalts});
     const {before,after,reranSolver}=calculation;
     const {resultChanges}=require('./tome_results.cjs');
     delta=resultChanges(snapshot,schema,archive.entries.concat(added),routes,before,after);
