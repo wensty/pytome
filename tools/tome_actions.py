@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -14,6 +15,17 @@ else:
 SCOPE = "https://www.googleapis.com/auth/drive.file"
 REPO = "wensty/pytome"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
+
+
+class RefreshFailed(RuntimeError):
+    """Only allow source locations and HTTP status codes into public logs."""
+
+
+def failure_location(stderr):
+    last = (stderr or "").strip().splitlines()[-1:] or [""]
+    frame = r"tome_(?:sheets|refresh|submissions|results|master):[0-9]{1,5}"
+    match = re.fullmatch(rf"TOME_FAILURE ((?:unknown|{frame}(?: {frame}){{0,2}})(?: HTTP [45][0-9]{{2}})?)", last[0])
+    return match[1] if match else "unknown"
 
 
 def publish(env):
@@ -52,20 +64,26 @@ def run_job(env, get, post, launch=subprocess.run):
     book = env["TOME_SHEET_ID"]
     verify_owner(book, token, get)
     child = {k: env[k] for k in ("PATH", "HOME", "LANG", "TMPDIR", "LD_LIBRARY_PATH") if k in env}
-    child.update(PYTHON=sys.executable, TOME_ACCESS_TOKEN=token, TOME_SHEET_ID=book)
+    child.update(PYTHON=sys.executable, TOME_ACCESS_TOKEN=token, TOME_SHEET_ID=book, TOME_ACTIONS="1")
     # Raw errors may contain private submission text. Only expose aggregate counts.
     result = launch(["node", str(ROOT / "tools" / "tome_refresh.cjs"), "--apply" if apply else "--dry-run"],
                     cwd=ROOT, env=child, capture_output=True, text=True, timeout=760, check=False)
     if result.returncode:
-        raise RuntimeError("Review the workbook before a retry")
+        raise RefreshFailed(failure_location(result.stderr))
     summary = json.loads(result.stdout)
     if summary.get("applied") and not apply:
         raise RuntimeError("Unexpected write")
     if apply and summary.get("accepted") and not summary.get("applied"):
         raise RuntimeError("Expected a verified write")
     status = "Published and verified" if summary.get("applied") else ("No approvals" if apply else "Dry run")
-    return (f"{status} · Accepted {int(summary['accepted'])} · "
-            f"Filed {int(summary.get('Filed', 0))} · Duplicate {int(summary.get('Duplicate', 0))}")
+    message = (f"{status} · Accepted {int(summary['accepted'])} · "
+               f"Filed {int(summary.get('Filed', 0))} · Duplicate {int(summary.get('Duplicate', 0))}")
+    if summary.get("recalculated"):
+        counts = summary.get("changed", {})
+        solver = "rerun" if summary.get("reranSolver") else "reused"
+        message += (f" · Result tabs {len(counts)} · Result cells {sum(map(int, counts.values()))}"
+                    f" · Batch solver {solver}")
+    return message
 
 
 def main():
@@ -74,6 +92,8 @@ def main():
         message = run_job(os.environ, requests.get, requests.post)
     except PermissionError:
         sys.exit("Authorization failed. Check the actor, repository mode, owner grant and token expiry.")
+    except RefreshFailed as exc:
+        sys.exit(f"Refresh stopped at {exc}. Check the workbook before retrying.")
     except Exception:
         sys.exit("Refresh could not be verified. Check the workbook before retrying. No private details logged.")
     print(message)

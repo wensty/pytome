@@ -165,7 +165,21 @@ async function main(args) {
   return execute(sheetsClient(process.env.TOME_SHEET_ID, process.env.TOME_ACCESS_TOKEN),args[0]==='--apply',
     {showReceipts:process.env.TOME_SHOW_RECEIPTS==='1'});
 }
+// Only report locations in the checked-in adapter. Error messages may contain
+// untrusted cell contents, route URLs or identifiers from the private workbook.
+function failureLocation(error) {
+  const allowed=['tome_sheets','tome_refresh','tome_submissions','tome_results','tome_master'];
+  const frames=[];
+  for(const line of String(error?.stack||'').split('\n').slice(1)){
+    const match=/[\\/](tome_\w+)\.cjs:(\d{1,5}):\d+\)?$/.exec(line);
+    if(match&&allowed.includes(match[1]))frames.push(match[1]+':'+match[2]);
+    if(frames.length===3)break;
+  }
+  const http=/^Sheets (?:read|write) returned ([45]\d\d)\b/.exec(error?.message);
+  return (frames.join(' ')||'unknown')+(http?' HTTP '+http[1]:'');
+}
 if(require.main===module)main(process.argv.slice(2)).then(s=>console.log(JSON.stringify(s,null,2))).catch(e=>{
-  console.error(e.message);process.exitCode=1;
+  console.error(process.env.TOME_ACTIONS==='1'?'TOME_FAILURE '+failureLocation(e):e.message);
+  process.exitCode=1;
 });
-module.exports={prepare,plan,execute,simulate,python};
+module.exports={prepare,plan,execute,simulate,python,failureLocation};

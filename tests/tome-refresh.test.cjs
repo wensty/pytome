@@ -22,6 +22,12 @@ function fixture(){
   return simulate(b,[id]);
 }
 const options={schema,compute:()=>assert.fail('Unnecessary solve')};
+test('public diagnostics only identify code locations and Sheets HTTP codes',()=>{
+  const {failureLocation}=require('../tools/tome_refresh.cjs');
+  const err={message:'Sheets read returned 429',stack:'private input\n    at get (/private/tools/tome_sheets.cjs:117:11)\n    at file (/another/private.cjs:7:3)'};
+  assert.equal(failureLocation(err),'tome_sheets:117 HTTP 429');
+  assert.equal(failureLocation(new Error('private route')),'unknown');
+});
 test('Salty Skirt identifies columns from linked icons without name notes',()=>{
   const header=[...schema.herbs,'Void Salt','Moon Salt','Sun Salt','Life Salt',"Philosopher's Salt"];
   const icon=col=>({userEnteredValue:{formulaValue:"='Normal III'!$"+col+'$4'}});
