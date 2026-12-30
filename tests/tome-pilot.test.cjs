@@ -4,6 +4,9 @@ const {deflateSync} = require('node:zlib');
 const vm = require('node:vm');
 const {buildPilot} = require('../tools/build_tome_pilot.cjs');
 const {retireSubmission} = require('../tools/tome_queue.cjs');
+const {maintainQueue}=require('../tools/tome_retention.cjs');
+const {tomeClock_}=require('../tools/tome_clock.cjs');
+const {execute}=require('../tools/tome_refresh.cjs');
 const {tomeNameFormula_,tomeNameHint_}=require('../tools/tome_names.cjs');
 const id = 'pilot-test-workbook-0000000001';
 const source = buildPilot(id);
@@ -82,6 +85,8 @@ function fixture() {
                   v.userEnteredValue?.formulaValue?.match(/SUB-\d+/)?.[0] || '';
               }
               if (c.fields.includes('note')) next.note=v.note;
+              if (c.fields.includes('textFormatRuns')) next.textFormatRuns=v.textFormatRuns;
+              if (c.fields.includes('userEnteredFormat.textFormat.link')) next.userEnteredFormat=v.userEnteredFormat;
               set(sheet,c.range.endRowIndex,col+1,next);
             });
           }
@@ -366,6 +371,109 @@ test('retirement compacts independently ordered grids and locks the now unnumber
   assert.equal(m.sub.intersects(105,1,90),false);
   assert.equal(m.fx.intersects(204,1,96),false);
   assert.equal(c.pilotReview_(m).length,0);
+});
+
+const start=new Date('2026-01-05T12:00:00Z');
+const at=ms=>new Date(start.getTime()+ms);
+const hold=72*60*60*1000;
+
+test('only ticket-specific completion notes expire, at 72 hours, with a fresh clock after reopening',()=>{
+  for(const status of ['Filed','Duplicate','Declined']){
+    const note=tomeClock_('SUB-002',status,null,start).note;
+    assert.equal(tomeClock_('SUB-002',status,note,at(hold-1)).due,false);
+    assert.equal(tomeClock_('SUB-002',status,note,at(hold)).due,true);
+    assert.equal(tomeClock_('SUB-002',status,note,at(-1)).due,false);
+    for(const state of ['Pending','Needs edits','Reviewing','Accepted',undefined]){
+      assert.deepEqual(tomeClock_('SUB-002',state,note,at(hold)),{note:''});
+    }
+    for(const bad of [note.replace('002','003'),note.replace('01-05','02-31'),'user note'])
+      assert.deepEqual(tomeClock_('SUB-002',status,bad,at(hold)),{unknown:true});
+  }
+  const {set,sub,context:c,model}=fixture();
+  set(sub,8,2,'Declined');
+  c.installTomePilot();
+  const note=model().sub.cell(8,2).note;
+  assert.match(note,/SUB-003 · Declined · .*Z$/);
+  set(sub,8,2,{...cell('Needs edits'),note});
+  c.syncTomePilot();
+  assert.equal(model().sub.cell(8,2).note,'');
+  assert.equal(model().tickets[2].open,true);
+});
+
+function queueFixture(){
+  const f=fixture(), {sub,fx,set,book,context:c}=f;
+  set(fx,3,1,tomeNameHint_());
+  for(let er=6;er<=204;er+=2){
+    const id=fx.data[0].rowData[er-1].values[0].formattedValue;
+    set(fx,er,1,{formattedValue:id,userEnteredValue:{formulaValue:'=HYPERLINK("'+id+'","'+id+'")'}});
+    set(fx,er+1,2,{userEnteredValue:{formulaValue:tomeNameFormula_(er)}});
+  }
+  set(sub,105,14,{userEnteredValue:{formulaValue:'=1'}});
+  set(fx,204,54,{userEnteredValue:{formulaValue:'=1'}});
+  set(fx,205,9,{userEnteredValue:{formulaValue:'=1'}});
+  for(const [r,status] of [[6,'Filed'],[7,'Duplicate'],[10,'Declined'],[11,'Declined'],[12,'Reviewing'],[13,'Filed']])
+    set(sub,r,2,status);
+  c.installTomePilot();
+  for(const r of [6,7,10,11,13]){
+    const value=sub.data[0].rowData[r-1].values[1];
+    value.note=r===6?'PyTome · SUB-001 · Filed · Legacy retirement approved':
+      r===11?undefined:tomeClock_('SUB-'+String(r-5).padStart(3,'0'),value.formattedValue,null,r===13?at(1):start).note;
+  }
+  const client={readQueue:async()=>structuredClone(book),
+    write:async req=>c.pilotMutex_(()=>c.pilotApply_(req)),pollQueue:async()=>({maintenance:true})};
+  return {...f,client};
+}
+
+test('a single paired batch compacts expired and legacy tickets, preserving links, locks, names and dates',async()=>{
+  const {client,model,set,sub,fx,batches}=queueFixture();
+  const rich=[{startIndex:0,format:{link:{uri:'https://example.org/a'}}},
+    {startIndex:2,format:{link:{uri:'https://example.org/b'}}}];
+  set(sub,8,4,{...cell('a b'),textFormatRuns:rich});
+  set(sub,8,13,{userEnteredValue:{numberValue:43000},note:'Earlier brew'});
+  set(sub,8,83,{userEnteredValue:{numberValue:5}});
+  set(fx,200,9,'2');
+  set(fx,201,2,'Custom brew');
+  const before=batches.length;
+  const preview=await maintainQueue(client,false,at(hold));
+  assert.equal(preview.retired,3);
+  assert.equal(preview.started,1);
+  assert.equal(batches.length,before);
+  const result=await maintainQueue(client,true,at(hold));
+  assert.equal(result.retired,3);
+  assert.equal(batches.length,before+1);
+  const m=model();
+  assert.equal(m.tickets.length,100);
+  assert.deepEqual([...m.tickets.slice(-3)].map(t=>t.id),['SUB-101','SUB-102','SUB-103']);
+  assert.equal(m.sub.display(6,1),'SUB-003');
+  assert.deepEqual(m.sub.cell(6,4).textFormatRuns,rich);
+  assert.equal(m.sub.cell(6,13).note,'Earlier brew');
+  assert.equal(m.sub.cell(6,83).userEnteredValue.numberValue,5);
+  assert.equal(m.fx.display(198,9),'2');
+  assert.equal(m.fx.display(199,2),'Custom brew');
+  assert.match(m.sub.cell(8,2).note,/SUB-006 · Declined · 2026-01-08/);
+  assert.equal(m.sub.display(9,2),'Reviewing');
+  assert.equal(m.tickets.find(t=>t.id==='SUB-007').locked,true);
+  assert.equal(m.tickets.find(t=>t.id==='SUB-008').locked,true);
+  assert.equal(m.tickets.at(-1).open,true);
+  assert.equal((await maintainQueue(client,true,at(hold))).requests,0);
+});
+
+test('a cleanup-only run skips the masters and aborts before stale or unprotected writes',async()=>{
+  const {client,batches,set,sub,fx}=queueFixture();
+  const before=batches.length;
+  const out=await execute(client,false);
+  assert.equal(out.accepted,0);
+  assert.ok(out.retired>=1);
+  let calls=0;
+  await assert.rejects(maintainQueue({...client,readQueue:async()=>{
+    if (++calls===2) set(sub,9,5,'Oil');
+    return client.readQueue();
+  }},true,at(hold)),/changed/);
+  sub.data[0].rowData[5].values[0].note='';
+  await assert.rejects(maintainQueue(client,true,at(hold)),/lock receipt/);
+  fx.protectedRanges[0].unprotectedRanges=[];
+  await assert.rejects(maintainQueue(client,true,at(hold)),/protections/);
+  assert.equal(batches.length,before);
 });
 
 test('wrong tabs, invalid tickets, unsafe protection or headers stop before any write',()=>{

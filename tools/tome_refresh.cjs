@@ -8,6 +8,7 @@ const {families,sheetId} = require('./tome_master.cjs');
 const {acceptedUpdate} = require('./tome_submissions.cjs');
 const {organize,rebaseLinks,verifyLinks}=require('./tome_organize.cjs');
 
+const {stampReceipts,maintainQueue}=require('./tome_retention.cjs');
 const root=path.resolve(__dirname,'..');
 function python(payload) {
   const {TOME_ACCESS_TOKEN, ...env}=process.env;
@@ -83,7 +84,7 @@ function plan(snapshot,{audit=false,regroup=false,schema=python(),compute=python
     const tab=families[i], size=archive.entries.filter(r=>r[1]===tab).length+n;
     requests.push({updateCells:{range:{sheetId:sheetId(tab),startRowIndex:0,endRowIndex:1,
       startColumnIndex:8,endColumnIndex:9},fields:'userEnteredValue',
-      rows:[{values:[{userEnteredValue:{stringValue:size.toLocaleString('en-US')+' recipes'}}]}]}});
+      rows:[{values:[{userEnteredValue:{stringValue:size.toLocaleString('en-US')+(size===1?' recipe':' recipes')}}]}]}});
   }
   const entries=archive.entries.concat(added);
   const tabs=new Set(regroup?['Single','Legendary']:added.map(e=>e[1]));
@@ -140,8 +141,22 @@ function simulate(snapshot,tickets) {
 
 async function execute(client,apply,options) {
   if(options?.inspect && apply)throw Error('Inspection is read-only');
-  if(!options?.inspect && !options?.regroup && client.poll && !await client.poll())
-    return {accepted:0,requests:0,applied:false,recalculated:false};
+  const now=new Date();
+  const flags=client.pollQueue ? await client.pollQueue(now) :
+    {accepted:options?.inspect || options?.regroup || !client.poll || await client.poll()};
+  const out=flags.accepted || options?.inspect || options?.regroup ?
+    await publish(client,apply,options) : {accepted:0,requests:0,applied:false,recalculated:false};
+  if(flags.maintenance){
+    const queue=await maintainQueue(client,apply,now);
+    out.requests+=queue.requests;
+    out.applied ||= queue.applied;
+    out.retired=queue.retired;
+    out.started=queue.started;
+  }
+  return out;
+}
+
+async function publish(client,apply,options) {
   const snapshot=await client.read();
   const result=plan(snapshot,options);
   const out={...result.summary,applied:false};
@@ -162,6 +177,7 @@ async function execute(client,apply,options) {
   if(!same(snapshot,await client.read()))throw Error('Inputs changed during calculation. Retry with a fresh snapshot.');
   if(links&&!same(links,await client.readLinks()))throw Error('Recipe links changed during calculation');
   await client.checkTargets(result);
+  stampReceipts(result,snapshot.submissions,new Date());
   await client.write(result.requests);
   const after=await client.read();
   const imported=new Map(after.entries.map(e=>[e[0],e]));
@@ -184,7 +200,7 @@ async function execute(client,apply,options) {
   }
   for (const r of result.receipts) {
     const receipt=after.submissions[r.source-6];
-    if (receipt?.[0]?.formattedValue!==r.ticket || receipt?.[1]?.formattedValue!==r.status ||
+    if (receipt?.[0]?.formattedValue!==r.ticket || receipt?.[1]?.formattedValue!==r.status || receipt[1].note!==r.stamp ||
         !after.entries.some(e=>e[0]===r.uid && e[1]===families.indexOf(r.tab) && e[2]===r.target))
       throw Error('Check the committed batch before retrying');
   }
@@ -215,7 +231,7 @@ async function main(args) {
 // Only report locations in the checked-in adapter. Error messages may contain
 // untrusted cell contents, route URLs or identifiers from the private workbook.
 function failureLocation(error) {
-  const allowed=['tome_sheets','tome_refresh','tome_submissions','tome_results','tome_master','tome_organize'];
+  const allowed=['tome_sheets','tome_refresh','tome_submissions','tome_results','tome_master','tome_organize','tome_access','tome_clock','tome_queue','tome_retention'];
   const frames=[];
   for(const line of String(error?.stack||'').split('\n').slice(1)){
     const match=/[\\/](tome_\w+)\.cjs:(\d{1,5}):\d+\)?$/.exec(line);

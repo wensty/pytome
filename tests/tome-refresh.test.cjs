@@ -235,7 +235,10 @@ test('a failed solver cannot produce a partial master update',async()=>{
 test('one verified batch becomes a no-op on the next run',async()=>{
   const a=fixture();let writes=0;
   const mock={read:async()=>structuredClone(a),checkTargets:async()=>{},
-    write:async req=>{writes++;a.submissions[1][1]=v(req.at(-1).updateCells.rows[0].values[0].userEnteredValue.stringValue)}};
+    write:async req=>{writes++;
+      const cell=req.at(-1).updateCells.rows[0].values[0];
+      assert.match(cell.note,/^PyTome · SUB-005 · Duplicate · .*Z$/);
+      a.submissions[1][1]={...v(cell.userEnteredValue.stringValue),note:cell.note};}};
   assert.equal((await execute(mock,true,options)).applied,true);
   assert.equal((await execute(mock,true,options)).requests,0);
   assert.equal(writes,1);
@@ -261,6 +264,26 @@ test('a displayed Accepted from a formula cannot wake the scheduled job',async()
     }]})};
   };
   assert.equal(await sheetsClient(id,'unused',mock).poll(),false);
+});
+test('the cheap poll wakes on a new or overdue decision, independently of publication',async()=>{
+  const id='d'.repeat(40),review=v('Declined');
+  const client=sheetsClient(id,'unused',async url=>{
+    assert.deepEqual(new URL(url).searchParams.getAll('ranges'),["'Submission'!A5:B105"]);
+    assert.match(new URL(url).searchParams.get('fields'),/note/);
+    return {ok:true,json:async()=>({spreadsheetId:id,sheets:[{
+      properties:{title:'Submission',sheetId:baseId+20},
+      data:[{rowData:[{values:[v('Ticket'),v('Review')]},{values:[v('SUB-002'),review]}]}]
+    }]})};
+  });
+  const poll=()=>client.pollQueue(new Date('2026-01-04T12:00:00.000Z'));
+  assert.deepEqual(await poll(),{accepted:false,maintenance:true});
+  review.note='PyTome · SUB-002 · Declined · 2026-01-01T12:00:00.001Z';
+  assert.equal((await poll()).maintenance,false);
+  review.note=review.note.replace('001Z','000Z');
+  assert.equal((await poll()).maintenance,true);
+  review.userEnteredValue={formulaValue:'="Declined"'};
+  delete review.note;
+  assert.deepEqual(await poll(),{accepted:false,maintenance:false});
 });
 test('bounded reads cover every master row once across tab boundaries',()=>{
   const {masterBatches}=require('../tools/tome_sheets.cjs');

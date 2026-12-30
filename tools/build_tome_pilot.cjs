@@ -13,6 +13,8 @@ function buildPilot(id) {
   };
   return read('tome_pilot.gs').replace('__PRIVATE_COPY_ID__', id) + '\n' +
     read('tome_names.cjs').split('function nameHelpers')[0] +
+    read('tome_access.cjs').split('module.exports=')[0] +
+    read('tome_clock.cjs').split('module.exports=')[0] +
     read('tome_challenges.cjs').split('module.exports=')[0] +
     section('// Potionous shares contain', '// A pasted URL') +
     section('function pyTomePlotterPlan_', '// An explicit menu action');

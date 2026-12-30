@@ -7,12 +7,22 @@ The [preview job](../.github/workflows/sheet-preview.yml) still builds an offlin
 
 ## What a run does
 
-1. Read the review column. If there is no literal **Accepted**, exit before loading the libraries or running SCIP. Pending, Reviewing, Needs edits, Declined, Filed and Duplicate are left alone.
+1. Read ticket IDs, review states and their notes. Without a literal **Accepted**, normal runs skip the libraries and SCIP. The queue can still be maintained on its own.
 2. Pair the two submission tabs by ticket, including tickets after gaps. Require the review receipt in protected column A and the matching locks on both tabs. Recompute the final tiers from Quick pick and the manual overrides. A displayed formula cannot approve a ticket.
 3. Read the three libraries and the prices on Home. Rebuild the identity lookup from registered PT IDs, maps, complete tier vectors, ingredients and salts. Keep existing IDs and append new ones. Compare within the batch too. Registered rows must stay in the workbook, including discontinued IDs. Do not physically delete master rows in this pilot.
 4. Recompute the baseline and candidate results with the same model. All six strong potion and machine rankings use the Home presets. For each rule and cost metric, read the displayed PT IDs in column L. An eligible current winner keeps its place on an exact cost tie. The lowest numeric PT ID breaks any remaining tie. The Lowlander matrix considers each effect independently. The two impossible salt-free slots stay in place.
 5. Check the batch candidates by minimum required tiers. A mixed recipe can qualify. If none of the new routes qualifies, reuse both baseline solutions. Otherwise solve the ingredient and gold objectives independently and verify batch rounding and salt balances. Reject the entire batch if the solver fails, a ticket has an impossible salt-free tier or the live sheet disagrees with a checked target value.
 6. Plan a single Sheets batch with new library rows, six optional challenge fields, automatic Amount, review outcomes and changed output cells. Preview the plan before enabling writes. Check inputs again before publishing and verify the new master rows, review states, changed values and recipe links afterwards. A network failure after a write requires readback before retry. Google guarantees atomicity for [the batch itself](https://developers.google.com/workspace/sheets/api/guides/batch). Web edits can occur between the final read and the write.
+
+## Completed tickets
+
+The **Review** cell note records the ticket ID, final status and UTC timestamp. **Filed** and **Duplicate** receive this note in the publication batch. The private edit trigger stamps **Declined** when locking the ticket. With an older trigger, the first refresh that sees a locked decision starts the clock. Reopening a ticket resets its clock when observed. The recipe date is independent.
+
+A completed ticket stays for at least 72 hours. The next successful publishing run checks both locks and the receipt, reads the input grids twice and compacts both queues in a separate batch. Remaining tickets keep their IDs and relative order. New blank IDs at the end restore capacity. The job verifies the new positions, inputs, links and edit permissions. A missing clock starts a new hold. Only an explicit owner migration note on a historical Filed row permits immediate retirement. Unexpected notes are preserved.
+
+Review the dry run first. The **Tickets retired** count is a projection in a dry run. If publication succeeded but maintenance failed, check both tabs before retrying. Avoid concurrent edits during compaction. Threaded comments can stay at their old coordinates. Put long-lived discussion on the registered recipe.
+
+## Recipe names
 
 The name beside **Final** follows Quick pick until a contributor enters any tier override, including zero. It then follows the final effects. Long combinations use a compact label on the two input tabs. Other Recipes retains the full generated name. Contributors can type a custom name in that same cell and clear it to restore automatic naming. The private trigger restores the display formula after a single-cell clear. The publisher also accepts an empty cell as automatic. Replace the private script and run `installTomePilot` once to update draft permissions.
 
@@ -22,7 +32,7 @@ When new recipes are filed, the job groups the affected library by effect and de
 
 For a one-time catch-up, select **regroup** on a manual run. Leave **publish** unchecked to preview. Publishing also processes any locked approvals. An already ordered library needs no moves. An empty scheduled queue still costs one Sheets read.
 
-An independent manual edit to a registered recipe, prices or the model does not schedule a full rebuild. Keep those changes separate and reconcile the baseline first. The job never retires tickets, deletes comments, updates Profitable or publishes to the legacy community workbook. Existing Salty Skirt ingredient columns stay in place. A new ingredient column is inserted before the salts if needed.
+An independent manual edit to a registered recipe, prices or the model does not schedule a full rebuild. Keep those changes separate and reconcile the baseline first. Queue maintenance never removes library rows. The job does not delete comments, update Profitable or publish to the legacy community workbook. Existing Salty Skirt ingredient columns stay in place. A new ingredient column is inserted before the salts if needed.
 
 ## Owner command
 

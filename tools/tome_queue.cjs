@@ -1,23 +1,33 @@
 // Owner maintenance, kept out of the edit trigger. Supply pilotModel_ built
-// from the complete A1:CE105 and A1:BB205 grids, with native protection data.
+// from the complete A5:CE105 and A3:BB205 grids, with native protection data.
 // The same batch moves the two sets of inputs and their edit permissions.
 const {tomeNameFormula_,customName}=require('./tome_names.cjs');
-function retireSubmission(model, ticket, pilotAccess) {
+function compactQueue(model, ids, pilotAccess, refill=true) {
   const {sub,fx,tickets} = model;
-  const removed = tickets.find(t=>t.id===ticket);
-  if (!removed || !removed.locked || removed.open) throw Error('Lock the ticket before removal');
+  const removed = tickets.filter(t=>ids.has(t.id));
+  if (!removed.length || removed.length!==ids.size || removed.some(t=>!t.locked || t.open))
+    throw Error('Lock the ticket before removal');
   if (pilotAccess(model).length) throw Error('Sync protections before reordering the queue');
   // Use only the actual numbered positions. Sort each grid independently,
   // so a missing pair cannot send the next recipe into an unformatted gap.
   const positions=key=>tickets.map(t=>t[key]).sort((a,b)=>a-b);
   const rows=positions('r'), pairs=positions('er');
   const last=rows.at(-1), final=pairs.at(-1);
-  if (tickets.length<2 || !sub.cell(last,14).userEnteredValue?.formulaValue ||
+  if ((!refill && tickets.length<2) || !sub.cell(last,14).userEnteredValue?.formulaValue ||
       !fx.cell(final,54).userEnteredValue?.formulaValue || !fx.cell(final+1,9).userEnteredValue?.formulaValue)
     throw Error('Read both full grids before retiring a ticket');
-  const shifted=(slots,r,cut)=>r>cut ? slots[slots.indexOf(r)-1] : r;
-  const next = tickets.filter(t=>t.id!==ticket).map(t=>({...t,
-    r:shifted(rows,t.r,removed.r), er:shifted(pairs,t.er,removed.er)}));
+  const keep=tickets.filter(t=>!ids.has(t.id));
+  const compact=key=>{
+    const slots=positions(key);
+    return new Map([...keep].sort((a,b)=>a[key]-b[key]).map((t,i)=>[t.id,slots[i]]));
+  };
+  const r=compact('r'), er=compact('er');
+  const next=keep.map(t=>({...t,r:r.get(t.id),er:er.get(t.id)}));
+  let serial=Math.max(...tickets.map(t=>Number(t.id.slice(4))));
+  if (refill) for (let i=keep.length;i<tickets.length;i++) {
+    if (!Number.isSafeInteger(++serial)) throw Error('Ticket number overflow');
+    next.push({id:'SUB-'+String(serial).padStart(3,'0'),r:rows[i],er:pairs[i],open:true,locked:false,status:undefined});
+  }
   const requests = [];
   function write(tab,r,c,values,fields='userEnteredValue,note') {
     requests.push({updateCells:{range:{sheetId:tab.id,startRowIndex:r-1,endRowIndex:r,
@@ -56,43 +66,49 @@ function retireSubmission(model, ticket, pilotAccess) {
   const byId=new Map(tickets.map(t=>[t.id,t]));
   for (const t of next) {
     const old=byId.get(t.id);
-    if (old.r!==t.r) {
+    if (old?.r!==t.r) {
       const a = {userEnteredValue:{stringValue:t.id}};
-      const status = sub.cell(old.r,2);
-      if (sub.cell(old.r,1).note) a.note=sub.cell(old.r,1).note;
+      const status = old && sub.cell(old.r,2);
+      if (old && sub.cell(old.r,1).note) a.note=sub.cell(old.r,1).note;
       let b;
-      if (status.userEnteredValue?.formulaValue) {
-        if (status.userEnteredValue.formulaValue!=='=IF(C'+old.r+'="Add effects","","Pending")')
+      if (!old || status.userEnteredValue?.formulaValue) {
+        if (old && status.userEnteredValue.formulaValue!=='=IF(C'+old.r+'="Add effects","","Pending")')
           throw Error('Unknown status formula');
         b={userEnteredValue:{formulaValue:'=IF(C'+t.r+'="Add effects","","Pending")'}};
-        if (status.note) b.note=status.note;
+        if (status?.note) b.note=status.note;
       } else b=input(status);
       write(sub,t.r,1,[a,b]);
-      moveInputs(sub,old.r,t.r,[[4,5],[12,13],[15,83]]);
+      moveInputs(sub,old?.r,t.r,[[4,5],[12,13],[15,83]]);
     }
-    if (old.er!==t.er) {
+    if (old?.er!==t.er) {
       const at=fx.cell(t.er,1), previous=fx.display(t.er,1);
       const formula=at.userEnteredValue?.formulaValue;
       if (!formula || formula.split('"'+previous+'"').length!==3) throw Error('Check effect editor link');
       const a={userEnteredValue:{formulaValue:formula.replaceAll('"'+previous+'"','"'+t.id+'"')}};
-      if (fx.cell(old.er,1).note) a.note=fx.cell(old.er,1).note;
+      if (old && fx.cell(old.er,1).note) a.note=fx.cell(old.er,1).note;
       write(fx,t.er,1,[a]);
-      moveInputs(fx,old.er,t.er,[[2,3],[9,49]]);
-      moveName(old.er,t.er);
+      moveInputs(fx,old?.er,t.er,[[2,3],[9,49]]);
+      moveName(old?.er,t.er);
     }
   }
-  // Retain spare grid capacity, without allocating a new ticket or touching
-  // lookup columns to the right of the input grids.
-  write(sub,last,1,Array.from({length:83},()=>({})),
-    'userEnteredValue,note,textFormatRuns,userEnteredFormat.textFormat.link');
-  write(fx,final,1,[{}]);
-  moveInputs(fx,null,final,[[2,3],[9,49]]);
-  moveName(null,final);
-  for (const [sheetId,r,n] of [[sub.id,last,1],[fx.id,final,2]])
-    requests.push({updateDimensionProperties:{range:{sheetId,dimension:'ROWS',startIndex:r-1,endIndex:r+n-1},
-      properties:{hiddenByUser:true},fields:'hiddenByUser'}});
+  if (!refill) {
+    // Retain spare grid capacity, without allocating a new ticket or touching
+    // lookup columns to the right of the input grids.
+    write(sub,last,1,Array.from({length:83},()=>({})),
+      'userEnteredValue,note,textFormatRuns,userEnteredFormat.textFormat.link');
+    write(fx,final,1,[{}]);
+    moveInputs(fx,null,final,[[2,3],[9,49]]);
+    moveName(null,final);
+    for (const [sheetId,r,n] of [[sub.id,last,1],[fx.id,final,2]])
+      requests.push({updateDimensionProperties:{range:{sheetId,dimension:'ROWS',startIndex:r-1,endIndex:r+n-1},
+        properties:{hiddenByUser:true},fields:'hiddenByUser'}});
+  }
   requests.push(...pilotAccess({sub,fx,tickets:next}));
-  return {remaining:next.length,requests};
+  return {remaining:next.length,requests,next};
 }
 
-module.exports={retireSubmission};
+function retireSubmission(model, ticket, pilotAccess) {
+  return compactQueue(model,new Set([ticket]),pilotAccess,false);
+}
+
+module.exports={retireSubmission,compactQueue};

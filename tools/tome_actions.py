@@ -23,7 +23,7 @@ class RefreshFailed(RuntimeError):
 
 def failure_location(stderr):
     last = (stderr or "").strip().splitlines()[-1:] or [""]
-    frame = r"tome_(?:sheets|refresh|submissions|results|master|organize):[0-9]{1,5}"
+    frame = r"tome_(?:sheets|refresh|submissions|results|master|organize|access|clock|queue|retention):[0-9]{1,5}"
     match = re.fullmatch(rf"TOME_FAILURE ((?:unknown|{frame}(?: {frame}){{0,2}})(?: HTTP [45][0-9]{{2}})?)", last[0])
     return match[1] if match else "unknown"
 
@@ -99,6 +99,9 @@ def run_job(env, get, post, launch=subprocess.run):
     if "moved" in summary:
         message += (f" · Row moves {int(summary['moved'])} · Changed positions {int(summary['shifted'])}"
                     f" · Links updated {int(summary.get('links', 0))}")
+    if "retired" in summary:
+        message += (f" · Tickets retired {int(summary['retired'])}"
+                    f" · Additional clocks {int(summary['started'])}")
     if "sheets" in summary:
         stats = summary["sheets"]
         message += (f" · Sheets reads {int(stats['reads'])} · writes {int(stats['writes'])}"

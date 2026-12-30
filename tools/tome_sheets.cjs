@@ -2,6 +2,7 @@
 // Narrow REST adapter for the two-tab English submission pilot. Never follow URLs from cells.
 const {letters,baseId,keyNames}=require('./tome_results.cjs');
 const {families}=require('./tome_master.cjs');
+const {tomeClock_}=require('./tome_clock.cjs');
 const {amountRule}=require('./tome_submissions.cjs');
 const tabNames=['Home','Dull Lowlander','Normal III','Salty Skirt','Salty X','Normal III · Gold',
   'Dull III · Ingredients','Dull III · Gold','Highlander III · Ingredients','Highlander III · Gold',
@@ -291,11 +292,22 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
     const res=await call(':batchUpdate',{requests});
     if(res.spreadsheetId!==book||res.replies?.length!==requests.length)throw Error('Check the batch receipt');
   }
-  async function poll(){
-    const tickets=await one(20,'A5:B105','userEnteredValue');
+  async function pollQueue(now=new Date()){
+    const tickets=await one(20,'A5:B105','userEnteredValue,note');
     if(value(tickets[0]?.[0])!=='Ticket'||value(tickets[0]?.[1])!=='Review')throw Error('Check review columns');
-    return tickets.some(r=>r[1]?.userEnteredValue?.stringValue==='Accepted');
+    const accepted=tickets.some(r=>r[1]?.userEnteredValue?.stringValue==='Accepted');
+    const maintenance=tickets.slice(1).some(([a,b])=>{
+      const id=a?.userEnteredValue?.stringValue;
+      if (!id) return false;
+      const clock=tomeClock_(id,b?.userEnteredValue?.stringValue,b?.note,now);
+      return clock.due || clock.note!==undefined;
+    });
+    return {accepted,maintenance};
   }
-  return {read,readLinks,checkTargets,write,poll,stats};
+  async function readQueue(){
+    const fields='userEnteredValue,formattedValue,note,textFormatRuns,userEnteredFormat(textFormat(link))';
+    return {spreadsheetId:book,sheets:await get([ref(20,'A5:CE105'),ref(21,'A3:BB205')],fields,true)};
+  }
+  return {read,readLinks,checkTargets,write,poll:async()=>(await pollQueue()).accepted,pollQueue,readQueue,stats};
 }
 module.exports={sheetsClient,verifyTargets,tabNames,homePrices,skirtColumns,rankingIds,saltSlots,masterBatches};
