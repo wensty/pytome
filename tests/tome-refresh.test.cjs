@@ -32,7 +32,7 @@ test('an indexed duplicate adds a guest-readable link and is idempotent on re-re
   const {readIndex,indexId,headings}=require('../tools/tome_source_index.cjs');
   const snap=fixture(),uid='PT-00010',first='https://potionous.app/plotter?data=old';
   const second='https://beta.potionous.app/plotter?data=next';
-  Object.assign(snap,{sourceIndex:{rows:[],size:5},more:{},methodSlots:{[uid]:[first,'']},
+  Object.assign(snap,{sourceIndex:{rows:[],size:5},jumps:{},methodSlots:{[uid]:[first,'']},
     methodCaptions:{[uid]:['Open',null]}});
   snap.submissions[1][11]=v(second);
   const p=plan(snap,options);
@@ -43,17 +43,19 @@ test('an indexed duplicate adds a guest-readable link and is idempotent on re-re
   assert.equal(cells[4].hyperlink,first);
   assert.equal(cells[5].hyperlink,second);
   assert.equal(cells[0].hyperlink,anchor(snap.book,baseId+17,'A5'));
-  const jump=p.requests.find(q=>q.updateCells?.range?.startColumnIndex===12).updateCells.rows[0].values[0];
-  snap.more[uid]={label:jump.userEnteredValue.stringValue,url:jump.userEnteredFormat.textFormat.link.uri};
-  assert.equal(snap.more[uid].url,anchor(snap.book,indexId,'A5'));
+  const jump=p.requests.findLast(q=>q.updateCells?.range?.startColumnIndex===9).updateCells.rows[0].values[0];
+  const link=snap.jumps[uid+'#0']={label:jump.userEnteredValue.stringValue,url:jump.userEnteredFormat.textFormat.link.uri};
+  assert.equal(link.url,anchor(snap.book,indexId,'A5'));
+  assert.equal(link.label,'Plotter ×2');
+  snap.methodSlots[uid][0]=link.url;
   const sheet={properties:{gridProperties:{rowCount:5,columnCount:7}},protectedRanges:[{range:{sheetId:indexId}}]};
   const lines=[[],[],[],headings.map(v),cells];
-  snap.sourceIndex=readIndex(sheet,lines,snap.methodSlots,snap.more,snap.book);
+  snap.sourceIndex=readIndex(sheet,lines,snap.methodSlots,snap.jumps,snap.book);
   assert.deepEqual(snap.sourceIndex.rows,p.expectedIndex);
   assert.deepEqual(snap.methodSlots[uid],[first,'',second]);
   snap.submissions[1][1]=v('Duplicate');
   assert.equal(plan(snap,options).requests.length,0);
-  assert.throws(()=>readIndex(sheet,lines,snap.methodSlots,snap.more,snap.book),/records/);
+  assert.throws(()=>readIndex(sheet,lines,snap.methodSlots,snap.jumps,snap.book),/records/);
   assert.throws(()=>readIndex({...sheet,protectedRanges:[]},lines,{}, {},snap.book),/protection/);
 });
 test('index inserts keep PT blocks together and repair jumps in both directions',()=>{
@@ -68,7 +70,19 @@ test('index inserts keep PT blocks together and repair jumps in both directions'
   assert.deepEqual(next.expected.map(v=>v.uid),['PT-00001','PT-00001','PT-00002']);
   assert.equal(next.expected[2].back,anchor('book',baseId+18,'A8'));
   const jump=next.requests.find(q=>q.updateCells?.range?.sheetId===baseId+18&&q.updateCells.range.startRowIndex===7);
+  assert.equal(jump.updateCells.range.startColumnIndex,11);
   assert.equal(jump.updateCells.rows[0].values[0].userEnteredFormat.textFormat.link.uri,anchor('book',indexId,'A7'));
+});
+test('each category jumps to its own first pair, while single media links remain direct',()=>{
+  const {indexUpdates,indexId}=require('../tools/tome_source_index.cjs');
+  const uid='PT-00001',plot='https://potionous.app/plotter?data=',post='https://example.org/';
+  const record={uid,title:'Healing',base:'Water',tab:'Single',row:6,slots:[plot+'a',post+'a',plot+'b']};
+  const jumps=()=>indexUpdates('book',{size:5,rows:[]},new Map([[uid,record]])).requests
+    .filter(q=>q.updateCells?.range.sheetId===baseId+17).map(q=>[q.updateCells.range.startColumnIndex,
+      q.updateCells.rows[0].values[0].userEnteredFormat.textFormat.link.uri]);
+  assert.deepEqual(jumps(),[[9,anchor('book',indexId,'A5')]]);
+  record.slots.push(post+'b');
+  assert.deepEqual(jumps(),[[9,anchor('book',indexId,'A5')],[11,anchor('book',indexId,'A6')]]);
 });
 test('insert complete rows by effect, descending tier, base, salt, equivalent and cost',()=>{
   const entry=(n,i,t,base,eq,gold,salt=false)=>['PT-'+n,'Single',4+n,null,[],base,[[i,t]],[],

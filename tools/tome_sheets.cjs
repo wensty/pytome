@@ -1,9 +1,9 @@
 'use strict';
 // Narrow REST adapter for the two-tab English submission pilot. Never follow URLs from cells.
 const {letters,baseId,keyNames}=require('./tome_results.cjs');
-const {families,libraryTitles,methodColumns,dateColumn}=require('./tome_master.cjs');
+const {families,libraryTitles,methodColumns,dateColumn,anchor}=require('./tome_master.cjs');
 const {sourceHeaders}=require('./tome_sources.cjs');
-const {indexTitle,readIndex}=require('./tome_source_index.cjs');
+const {indexTitle,indexId,readIndex}=require('./tome_source_index.cjs');
 const {TOME_SUB_NAME,TOME_FX_NAME}=require('./tome_access.cjs');
 const {tomeClock_}=require('./tome_clock.cjs');
 const {amountRule}=require('./tome_submissions.cjs');
@@ -130,7 +130,7 @@ function* masterBatches(sizes,indexed=false) {
   for(const [k,size] of sizes.entries()){
     for(let start=5;start<=size;){
       const count=Math.min(space,size-start+1);
-      batch.push({k,start,range:ref(17+k,'A'+start+(indexed?':DY':':EC')+(start+count-1))});
+      batch.push({k,start,range:ref(17+k,'A'+start+(indexed?':DX':':EC')+(start+count-1))});
       start+=count;
       space-=count;
       if(!space){yield batch;batch=[];space=limit;}
@@ -201,8 +201,8 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
     const effects=names(order[0]);
     if(effects.length!==41||ranking.length!==41||ranking.some((r,i)=>r[0].formattedValue!==effects[i]))
       throw Error('Check effect order');
-    const entries=[],sizes=[],routes={},methodSlots={},methodCaptions={},recipeDates={},headers=[],more={};
-    const indexed=at(17,1,1)[3][12]?.formattedValue==='More',offset=indexed?4:0;
+    const entries=[],sizes=[],routes={},methodSlots={},methodCaptions={},recipeDates={},headers=[],jumps={};
+    const indexed=at(17,1,1)[3][12]?.formattedValue==='Gold',offset=indexed?5:0;
     const columns=indexed?[10,12]:methodColumns;
     for (const k of families.keys()) {
       const p=k+17;
@@ -211,8 +211,8 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
       headers.push(rows[2].slice(20-offset,124-offset).map(c=>c.formattedValue));
       if(header[0]?.formattedValue!=='Recipe ID'||header[8]?.formattedValue!=='Base'||header[9]?.formattedValue!=='Plotter'||
          header[dateColumn-1]?.formattedValue!=='Date'||
-         !(indexed?header[11]?.formattedValue==='Media'&&header[12]?.formattedValue==='More'&&
-           header[13]?.formattedValue==='Gold'&&sh.properties.gridProperties.columnCount===129:
+         !(indexed?header[11]?.formattedValue==='Media'&&header[12]?.formattedValue==='Gold'&&
+           sh.properties.gridProperties.columnCount===128:
            sourceHeaders.every((title,i)=>header[11+i]?.formattedValue===title)||
            (header[11]?.formattedValue==='Method'&&header[16]?.formattedValue==='Method 6'))||
          header[125-offset]?.formattedValue!=='Amount'||size<5||size>20000)throw Error('Check master header or capacity');
@@ -234,14 +234,16 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
           // Null means occupied by a non-link, a note or a formula. Never overwrite it.
           const date=r[dateColumn-1];
           if(date?.userEnteredValue)recipeDates[uid]=date.userEnteredValue;
-          if(indexed&&r[12]?.userEnteredValue)more[uid]={label:value(r[12]),url:r[12].hyperlink};
           methodCaptions[uid]=columns.map(col=>r[col-1]?.userEnteredValue?.stringValue??null);
           const slots=methodSlots[uid]=columns.map(col=>{
             const c=r[col-1];
             return c?.hyperlink || (c?.note || (c?.userEnteredValue&&value(c)!=='—')?null:'');
           });
-          const route=slots.find(Boolean);
-          if(route&&/^https?:\/\//i.test(route))routes[uid]=route;
+          if(indexed)slots.forEach((url,p)=>{
+            const label=methodCaptions[uid][p];
+            if(url?.startsWith(anchor(book,indexId,''))||/^(Plotter|Media) ×\d+$/.test(label))
+              jumps[uid+'#'+p]={url,label};
+          });
           entries.push([uid,k,start+j,value(r[1]),[],value(r[8]),numbers(r,83-offset,124-offset),
             numbers(r,20-offset,78-offset),numbers(r,78-offset,83-offset),value(r[18-offset]),value(r[17-offset])]);
         }
@@ -250,10 +252,14 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
     let sourceIndex;
     if(indexed){
       const sheets=await get([ref(22,'A:G')],'userEnteredValue,hyperlink,note',true);
-      sourceIndex=readIndex(sheets[0],region(sheets,22,1,1),methodSlots,more,book);
+      sourceIndex=readIndex(sheets[0],region(sheets,22,1,1),methodSlots,jumps,book);
+    }
+    for(const [uid,slots] of Object.entries(methodSlots)){
+      const route=slots.find(Boolean);
+      if(route&&/^https?:\/\//i.test(route))routes[uid]=route;
     }
     const ingredientPrices=homePrices(priceData,headers[0].slice(0,58));
-    return {book,submissions,custom,pilotSheets,home,order:effects,entries,routes,methodSlots,methodCaptions,recipeDates,sizes,headers,ingredientPrices,sourceIndex,more,
+    return {book,submissions,custom,pilotSheets,home,order:effects,entries,routes,methodSlots,methodCaptions,recipeDates,sizes,headers,ingredientPrices,sourceIndex,jumps,
       axes:{rows:axesRows.map(names),cols:names(axesCols[0])},ss:skirtColumns(ss[0],headers[0]),incumbents,publishedSalts};
   }
   async function checkTargets(plan,after=false){

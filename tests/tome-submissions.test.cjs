@@ -69,14 +69,14 @@ test('compact masters keep quantities, challenges and prices aligned with more t
   const writes=out.requests.map(q=>q.updateCells).filter(q=>q?.start?.sheetId===722406337);
   const at=i=>writes.find(q=>q.start.columnIndex===i).rows[0].values;
   assert.equal(at(11).length,1);
-  assert.equal(at(13)[0].userEnteredValue.numberValue,10.4);
-  assert.equal(at(13)[3].userEnteredValue.numberValue,1);
-  assert.equal(at(13)[61].userEnteredValue.numberValue,5);
-  assert.equal(at(13)[66].userEnteredValue.numberValue,3);
+  assert.equal(at(12)[0].userEnteredValue.numberValue,10.4);
+  assert.equal(at(12)[3].userEnteredValue.numberValue,1);
+  assert.equal(at(12)[61].userEnteredValue.numberValue,5);
+  assert.equal(at(12)[66].userEnteredValue.numberValue,3);
   const amount=out.requests.find(q=>q.repeatCell).repeatCell;
-  assert.equal(amount.range.startColumnIndex,121);
-  assert.match(amount.cell.userEnteredValue.formulaValue,/Q5:BV5.*CA5/);
-  assert.ok(out.requests.some(q=>q.copyPaste?.destination.startColumnIndex===122));
+  assert.equal(amount.range.startColumnIndex,120);
+  assert.match(amount.cell.userEnteredValue.formulaValue,/P5:BU5.*BZ5/);
+  assert.ok(out.requests.some(q=>q.copyPaste?.destination.startColumnIndex===121));
   assert.match(amountRule(722406340,6,7,true)[1].repeatCell.cell.userEnteredValue.formulaValue,/U6:BZ6/);
 });
 test('retain a method link and a script-labelled Plotter URL separately',()=>{
@@ -112,6 +112,8 @@ test('multiple routes and duplicate approvals share one ID and preserve every un
 });
 test('J and L stay reserved even when extra routes arrive before any media',()=>{
   const {sourceSlots,sourceLabels}=require('../tools/tome_sources.cjs');
+  const {addSource}=require('../tools/tome_sources.cjs');
+  assert.throws(()=>addSource(['',null],'https://example.org/test',true),/occupied/);
   const {deflateSync}=require('node:zlib');
   const route=d=>'https://potionous.app/plotter?data='+Buffer.concat([Buffer.of(1),deflateSync(
     JSON.stringify({plotItems:[{type:'stir-cauldron',distance:3},{type:'pour-solvent',distance:d}]}))]).toString('base64url');

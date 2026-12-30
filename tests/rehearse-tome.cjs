@@ -80,7 +80,9 @@ const mock={
             (snapshot.recipeDates??={})[uid]=c.userEnteredValue;
             continue;
           }
-          if(index&&k===13){jumps.push([page-17,r,c]);continue;}
+          if(index&&[10,12].includes(k)&&/^(Plotter|Media) ×\d+$/.test(literal(c.userEnteredValue))){
+            jumps.push([page-17,r,k,c]);continue;
+          }
           const slot=columns.indexOf(k);
           if(slot!==-1&&snapshot.methodSlots){
             const uid=old?.[0]??rows.get(key)?.[0];
@@ -107,7 +109,7 @@ const mock={
     }
     for(const [key,r] of rows){
       const [tab,index]=key.split(',').map(Number);
-      if(snapshot.sourceIndex)r.splice(13,0,null,null,null,null);
+      if(snapshot.sourceIndex)r.splice(12,0,null,null,null,null,null);
       const pairs=(a,b)=>r.slice(a,b).flatMap((n,i)=>n?[[i,n]]:[]);
       snapshot.entries.push([r[0],tab,index,r[1],[],r[8],pairs(83,124),pairs(20,78),pairs(78,83),r[18],r[17]]);
       if(snapshot.sizes)snapshot.sizes[tab]=Math.max(snapshot.sizes[tab],index);
@@ -121,9 +123,9 @@ const mock={
       }
     }
     if(index){
-      for(const [tab,r,c] of jumps){
+      for(const [tab,r,k,c] of jumps){
         const [uid]=snapshot.entries.find(e=>e[1]===tab&&e[2]===r);
-        snapshot.more[uid]={url:c.userEnteredFormat.textFormat.link.uri,label:literal(c.userEnteredValue)};
+        snapshot.jumps[uid+'#'+columns.indexOf(k)]={url:c.userEnteredFormat.textFormat.link.uri,label:literal(c.userEnteredValue)};
       }
       for(const slots of Object.values(snapshot.methodSlots))slots.length=2;
       for(const {uid,url} of index.rows)snapshot.methodSlots[uid].push(url);

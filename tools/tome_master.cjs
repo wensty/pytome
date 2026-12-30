@@ -60,13 +60,9 @@ function compactLayout(book,id){
   return [
     {deleteDimensionGroup:{range}},
     {unmergeCells:{range:{sheetId:id,startRowIndex:0,endRowIndex:3,startColumnIndex:12,endColumnIndex:17}}},
-    {deleteDimension:{range:{...range,startIndex:13}}},
-    {updateDimensionProperties:{range:{...range,endIndex:13},properties:{hiddenByUser:false,pixelSize:74},fields:'hiddenByUser,pixelSize'}},
-    put(1,13,[cell('Index  ›',{textFormat:text(gold,true,10,anchor(book,722406342,'A1'))})],
-      'userEnteredValue,userEnteredFormat.textFormat'),
-    put(2,13,[cell('Compare\nlinks'),cell('Sources'),cell('More')]),
-    put(2,9,[cell('Date shows the earliest known record.\nSelect +n in More to compare sources.')]),
-    put(2,17,[cell('Quantities are per potion. Row 3 lists ingredient names. CB–DP holds effect tiers.')])
+    {deleteDimension:{range}},
+    put(2,9,[cell('Select a count to compare sources.\nSingle links open directly.')]),
+    put(2,16,[cell('Quantities are per potion. Row 3 lists ingredient names. CA–DO holds effect tiers.')])
   ];
 }
 function masterPlan(settings,entries,results,links,tab,methods={},otherNames=new Map()){
@@ -180,7 +176,7 @@ function masterPlan(settings,entries,results,links,tab,methods={},otherNames=new
     // Set up the compact layout before writing rows. The submission publisher
     // only consumes data when appending to an already initialized sheet.
     groups.push(...compactLayout(settings.sheetId,id));
-    for(const d of data)d.values.splice(13,4);
+    for(const d of data)d.values.splice(12,5);
   }
   return {id,title,add,setup,data,format,groups,indexed:!!settings.indexed};
 }
@@ -207,7 +203,7 @@ function publishRows(plan,current,{initialize=false,append=false}={}){
     // Do not clear the recipe date or its notes when rebuilding the links.
     for(const [left,right] of [[9,10],[11,plan.indexed?12:17]])
       write(start,left,batch(left,right),'userEnteredValue,userEnteredFormat.textFormat,note');
-    const offset=plan.indexed?4:0;
+    const offset=plan.indexed?5:0;
     write(start,17-offset,batch(17-offset,124-offset),'userEnteredValue');
     a=b;
   }

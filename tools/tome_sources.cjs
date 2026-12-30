@@ -10,6 +10,7 @@ function addSource(slots,url,indexed=false) {
   if(slots.includes(url))return;
   const primary=isPlotter(url)?0:1;
   // Null denotes a manually occupied cell, even if it has no URL.
+  if(indexed&&slots[primary]===null)throw Error('Check manually occupied primary source');
   const index=slots[primary]===''?primary:slots.indexOf('',2);
   if(indexed&&(slots.filter(Boolean).length>=64||url.length>16000))throw Error('Source limit exceeded');
   if(index<0&&indexed){slots.push(url);return;}

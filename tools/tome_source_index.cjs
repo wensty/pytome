@@ -36,33 +36,39 @@ function setupIndex(book){
   return requests;
 }
 const simple=c=>c?.userEnteredValue?.stringValue;
-function readIndex(sheet,lines,slots,more,book){
+function readIndex(sheet,lines,slots,jumps,book){
   const {rowCount:size,columnCount}=sheet.properties.gridProperties;
   if(size>maxRows||columnCount!==7||headings.some((s,i)=>simple(lines[3]?.[i])!==s)||
     !sheet.protectedRanges?.some(p=>!p.warningOnly&&p.range?.sheetId===indexId&&
       Object.keys(p.range).length===1&&!p.unprotectedRanges?.length))
     throw Error('Check source index and protection');
-  const rows=[],first=new Map();
+  const rows=[],seen=new Set();
   for(const [i,line] of lines.slice(4).entries()){
     if(!line.some(c=>c.userEnteredValue||c.note||c.hyperlink))continue;
     const uid=simple(line[0]),url=line[5]?.hyperlink,arr=slots[uid];
     if(i!==rows.length||!/^PT-\d+$/.test(uid)||!arr||!/^https?:\/\/[^\s/]+(?:[/?#]|$)/i.test(url)||
         arr.includes(url)||line.some(c=>c.userEnteredValue?.formulaValue)||
-        (first.has(uid)&&rows.at(-1)?.uid!==uid))throw Error('Check source index records');
-    const primary=arr[isPlotter(url)?0:1];
-    if(!primary||line[4]?.hyperlink!==primary)throw Error('Check primary source in index');
-    if(!first.has(uid))first.set(uid,i+5);
+        (seen.has(uid)&&rows.at(-1)?.uid!==uid))throw Error('Check source index records');
+    const p=isPlotter(url)?0:1,primary=line[4]?.hyperlink,key=uid+'#'+p;
+    if(!/^https?:\/\/[^\s/]+(?:[/?#]|$)/i.test(primary)||isPlotter(primary)!==(p===0)||primary===url||
+       simple(line[3])!==(p?'Media':'Plotter'))throw Error('Check primary source in index');
+    if(!seen.has(key)){
+      if(jumps[key]?.url!==anchor(book,indexId,'A'+(i+5)))throw Error('Check link to source index');
+      arr[p]=primary;
+      seen.add(key);
+    }
+    if(arr[p]!==primary)throw Error('Conflicting primary sources');
+    seen.add(uid);
     arr.push(url);
     rows.push({uid,url,back:line[0].hyperlink,values:line.map(simple)});
   }
-  for(const uid of Object.keys(slots)){
-    const n=first.get(uid),c=more[uid];
-    if(n?(c?.url!==anchor(book,indexId,'A'+n)||c?.label!==moreLabel(slots[uid])):c)
-      throw Error('Check master source index link');
+  for(const [key,c] of Object.entries(jumps)){
+    const [uid,p]=key.split('#');
+    if(!seen.has(key)||c.label!==jumpLabel(slots[uid],+p))throw Error('Check master source count');
   }
   return {size,rows};
 }
-const moreLabel=slots=>'+'+(slots.length-2)+'  ›';
+const jumpLabel=(slots,p)=>(p?'Media':'Plotter')+' ×'+slots.filter(u=>u&&isPlotter(u)===(p===0)).length;
 function extraRow(book,record,slots,labels,i){
   const {uid,title,base,tab,row}=record,plot=isPlotter(slots[i]),p=plot?0:1;
   const {step,hints}=plot?routeHints([slots[p],slots[i]]):{};
@@ -85,7 +91,7 @@ function indexUpdates(book,index,records){
   for(const [uid,existing] of groups){
     const record=records.get(uid);
     if(!record||existing.some((x,j)=>record.slots[j+2]!==x.url))throw Error('Preserve existing index order');
-    const {slots,tab,row,more}=record,labels=sourceLabels(slots),n=slots.length-2;
+    const {slots,tab,row,jumps}=record,labels=sourceLabels(slots),n=slots.length-2;
     if(start+n-1>maxRows)throw Error('Source index capacity exceeded');
     const diff=n-existing.length,at=start+existing.length;
     if(diff>0){
@@ -101,9 +107,14 @@ function indexUpdates(book,index,records){
       requests.push({updateBorders:{range:range(at,1,at+diff-1,7),top:border,bottom:border,left:border,right:border,
         innerHorizontal:border,innerVertical:border}});
     }
-    const url=anchor(book,indexId,'A'+start),label=moreLabel(slots);
-    if(more?.url!==url||more?.label!==label)requests.push({updateCells:{range:range(row,13,row,13,sheetId(tab)),
-      fields:'userEnteredValue,userEnteredFormat.textFormat',rows:[{values:[cell(label,paper,url)]}]}});
+    for(const [p,col] of [10,12].entries()){
+      const first=slots.findIndex((u,i)=>i>=2&&isPlotter(u)===(p===0));
+      if(first<0)continue;
+      const url=anchor(book,indexId,'A'+(start+first-2)),label=jumpLabel(slots,p);
+      const saved=jumps?.[uid+'#'+p];
+      if(saved?.url!==url||saved?.label!==label)requests.push({updateCells:{range:range(row,col,row,col,sheetId(tab)),
+        fields:'userEnteredValue,userEnteredFormat.textFormat',rows:[{values:[cell(label,paper,url,wine,true,9)]}]}});
+    }
     for(let j=0;j<n;j++){
       const old=existing[j],values=extraRow(book,record,slots,labels,j+2),back=values[0].userEnteredFormat.textFormat.link.uri;
       expected.push({uid,url:slots[j+2],back,values:values.map(simple)});

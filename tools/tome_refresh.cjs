@@ -91,7 +91,7 @@ function plan(snapshot,{audit=false,regroup=false,schema=python(),compute=python
   }
   const entries=archive.entries.concat(added);
   const tabs=new Set(regroup?['Single','Legendary']:added.map(e=>e[1]));
-  const layout=organize(entries,schema.effects,snapshot.order,tabs,snapshot.sourceIndex?120:124);
+  const layout=organize(entries,schema.effects,snapshot.order,tabs,snapshot.sourceIndex?119:124);
   const relocated=entries.map(e=>{
     const target=layout.positions.get(e[0]);
     if(!target)return e;
@@ -106,7 +106,7 @@ function plan(snapshot,{audit=false,regroup=false,schema=python(),compute=python
     for(const [uid,tab,row,,,base] of relocated){
       const slots=update.expectedSlots.get(uid)??snapshot.methodSlots[uid];
       if(slots?.length>2)records.set(uid,{uid,tab,row,slots,base:maps[base],
-        title:update.newTitles.get(uid)??titles.get(uid),more:snapshot.more?.[uid]});
+        title:update.newTitles.get(uid)??titles.get(uid),jumps:snapshot.jumps});
     }
     const changes=indexUpdates(snapshot.book,snapshot.sourceIndex,records);
     requests.push(...changes.requests);

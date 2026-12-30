@@ -19,9 +19,9 @@ const cells = (id,r,c,last=c) => ({
 function amountRule(sheetId,first,last,indexed=false) {
   const submission=sheetId===submissionId;
   const compact=indexed&&!submission;
-  const column=submission?14:compact?122:126, start=compact?'Q':'U', end=compact?'BV':'BZ';
+  const column=submission?14:compact?121:126, start=compact?'P':'U', end=compact?'BU':'BZ';
   const inputs=start+first+':'+end+first;
-  const philo=(compact?'CA':'CE')+first;
+  const philo=(compact?'BZ':'CE')+first;
   const range={...cells(sheetId,first,column),endRowIndex:last};
   const zero='IF(COUNTIF('+philo+',">0")=1,"Z","")';
   const single='IF(MAX('+inputs+')=1,"B","L")';
@@ -116,7 +116,7 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
   const requests = [], added = [], receipts = [], links = {}, methods = {}, next = {...ledger};
   const expectedLinks=new Map(), slotUpdates=new Map(), otherNames=new Map();
   const expectedDates=new Map(),newTitles=new Map();
-  const indexed=!!settings.indexed,offset=indexed?4:0;
+  const indexed=!!settings.indexed,offset=indexed?5:0;
   const ids = new Set(), positions = new Set(), ends = {Single:4, Legendary:4, Other:4};
   let serial = 0;
   for (const {uid,tab,row} of Object.values(ledger)) {
