@@ -229,6 +229,38 @@ test('both salt objectives keep repeated IDs and skip each pair of header rows',
   sheets[1].data[0].rowData[178].values=[];
   assert.throws(()=>saltSlots(sheets),/Invalid salt recipe slot/);
 });
+test('both salt pages sum single potions below the rounded batch summary',()=>{
+  const {resultChanges,keyNames}=require('../tools/tome_results.cjs');
+  const axes={cols:schema.herbs,rows:['Water','Oil','Wine'].flatMap(b=>schema.effects.map(e=>[b,e])).slice(0,83)};
+  const snapshot={book:'test',order:schema.effects,axes,ss:['Herb 2','Moon Salt']};
+  const a='PT-00001',b='PT-00002',tiers=[[0,3]];
+  const entries=[[a,'Single',5,null,[],0,tiers,[[2,1]],[[1,3]]],
+    [b,'Single',6,null,[],0,tiers,[[0,1],[2,1]],[[1,1]]]];
+  const machine=[5,9,9,12,12,5,9,9,12,12].map((n,i)=>['stage',i?(i-1)%5:null,Array(n).fill([a])]);
+  const tables=Object.fromEntries(keyNames.map(k=>[k,{strong:schema.effects.map(()=>[a]),machine}]));
+  const orders=[10,23,32,47,59].map(n=>({slots:Array(n).fill(['stage',a,tiers]),
+    herbs:[[2,Math.ceil(n*2.5)]],salts:[[1,Math.ceil(n*7.5)]],raw:Math.ceil(n*2.5),total:100}));
+  const before={tables,low:{},values:{[a]:[1,10]},salts:[0,1].map(()=>({orders:structuredClone(orders),yields:Array(5).fill(50)}))};
+  const after=structuredClone(before);
+  for(const {orders:[first]} of after.salts){
+    first.slots[0]=['stage',b,tiers];
+    first.herbs=[[0,3],[2,25]];first.salts=[[1,70]];first.raw=28;
+  }
+  const {checks,expansions}=resultChanges(snapshot,schema,entries,{},before,after);
+  assert.deepEqual(expansions,[0]);
+  for(const [p,herb,moon] of [[3,14,15],[4,13,72]]){
+    const at=(r,c)=>checks.find(d=>d.p===p&&d.r===r&&d.c===c);
+    assert.equal(at(3,herb).next.v,3);
+    assert.equal(at(3,moon).next.v,70);
+    assert.equal(at(9,4).old.v,'10 slots  ·  10 ingredients');
+    assert.equal(at(9,4).next.v,'10 slots  ·  11 ingredients');
+    assert.equal(at(9,herb).next.v,1);
+    assert.equal(at(9,moon).old.v,30);
+    assert.equal(at(9,moon).next.v,28);
+    assert.equal(at(11,moon).next.v,1);
+    assert.equal(at(21,4),undefined);
+  }
+});
 test('rankings are scoped by mode and metric and ignore old labels',()=>{
   const pages=[2,5,6,7,8,9,10,11,12,13,14,15].map(p=>({
     properties:{sheetId:baseId+p},data:[{startRow:4,startColumn:11,

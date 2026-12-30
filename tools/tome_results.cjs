@@ -141,8 +141,10 @@ function resultChanges(snapshot,schema,entries,routes,before,after) {
         put(p,r,4,o.raw);put(p,r,6,o.total);put(p,r,8,solution.yields[i]);
         put(p,r,10,inputList(o.salts.map(([j,n])=>[j+58,n])));
         inputs(p,r,13,ids,items);
-        put(p,row,4,o.slots.length+' slots  ·  '+o.herbs.reduce((a,x)=>a+x[1],0)+' ingredients');
-        inputs(p,row,13,ids,items,true);extraIcons(row+1);row+=2;
+        // The section header sums one potion per slot, including repeated PTs.
+        // Only the summary above uses the solver's rounded batch quantities.
+        const header=row,perOrder=Array(63).fill(0);
+        extraIcons(row+1);row+=2;
         for(const [,uid,required] of o.slots){
           const entry=records.get(uid),tiers=entry[6];
           const icons=tiers.flatMap(([e,t])=>Array(t).fill(e));
@@ -153,9 +155,14 @@ function resultChanges(snapshot,schema,entries,routes,before,after) {
             put(p,row,4+j,v);
           }
           put(p,row,10,describe(tiers));put(p,row,11,bases[entry[5]]);
-          choice(p,row,uid);inputs(p,row,13,ids,combined(entry[7],entry[8]));
+          const perPotion=combined(entry[7],entry[8]);
+          choice(p,row,uid);inputs(p,row,13,ids,perPotion);
+          for(const [id,n] of perPotion)perOrder[id]+=n;
           row++;
         }
+        const ingredients=perOrder.slice(0,58).reduce((a,n)=>a+n,0);
+        put(p,header,4,o.slots.length+' slots  ·  '+ingredients+' ingredients');
+        inputs(p,header,13,ids,sparse(perOrder),true);
       }
     }
     return cells;
