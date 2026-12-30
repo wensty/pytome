@@ -69,7 +69,7 @@ function prepare(snapshot,schema) {
   }
   entries.sort((a,b)=>Number(a[0].slice(3))-Number(b[0].slice(3)));
   const archive={settings,results:schema,entries,ledger,submissions,custom,home,ingredientPrices,masters,pilotSheets,
-    methodSlots:snapshot.methodSlots,recipeDates:snapshot.recipeDates};
+    methodSlots:snapshot.methodSlots,methodCaptions:snapshot.methodCaptions,recipeDates:snapshot.recipeDates};
   const update=acceptedUpdate(archive);
   for(const row of update.added) routes[row[0]]=update.expectedLinks.get(row[0])?.[0]||'';
   return {archive,update,routes,rates:home.map(r=>[literal(r[2]),literal(r[4])])};
@@ -116,7 +116,7 @@ function plan(snapshot,{audit=false,regroup=false,schema=python(),compute=python
   }
   summary.requests=requests.length;
   return {requests,receipts,added,summary,calculation,delta,layout,relocated,
-    expectedLinks:update.expectedLinks,expectedDates:update.expectedDates,otherNames:update.otherNames};
+    expectedLinks:update.expectedLinks,expectedSlots:update.expectedSlots,expectedDates:update.expectedDates,otherNames:update.otherNames};
 }
 
 // This constructs a local copy of review receipts for testing. It has no Sheets client.
@@ -209,8 +209,8 @@ async function publish(client,apply,options) {
   for(const [uid,day] of result.expectedDates){
     if(after.recipeDates?.[uid]?.numberValue!==day)throw Error('Check the published recipe date');
   }
-  if(after.methodSlots)for(const [uid,urls] of result.expectedLinks){
-    if(urls.some(url=>!after.methodSlots[uid]?.includes(url)))throw Error('Check the published brewing links');
+  if(after.methodSlots)for(const [uid,slots] of result.expectedSlots){
+    if(!same(slots,after.methodSlots[uid]))throw Error('Check the published brewing link positions');
   }
   await client.checkTargets(result,true);
   return {...out,applied:true};

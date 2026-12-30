@@ -69,8 +69,9 @@ const mock={
           if(slot!==-1&&snapshot.methodSlots){
             const uid=old?.[0]??rows.get(key)?.[0];
             const slots=snapshot.methodSlots[uid]??=Array(methodColumns.length).fill('');
-            if(old)assert.equal(slots[slot],'');
-            slots[slot]=c.userEnteredFormat?.textFormat?.link?.uri||'';
+            const url=c.userEnteredFormat?.textFormat?.link?.uri||'';
+            if(old&&slots[slot]!=='')assert.equal(slots[slot],url);
+            slots[slot]=url;
             if(old)continue;
           }
           assert.ok(!old,'overwriting existing recipe');

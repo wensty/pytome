@@ -2,6 +2,7 @@
 // Narrow REST adapter for the two-tab English submission pilot. Never follow URLs from cells.
 const {letters,baseId,keyNames}=require('./tome_results.cjs');
 const {families,libraryTitles,methodColumns,dateColumn}=require('./tome_master.cjs');
+const {sourceHeaders}=require('./tome_sources.cjs');
 const {TOME_SUB_NAME,TOME_FX_NAME}=require('./tome_access.cjs');
 const {tomeClock_}=require('./tome_clock.cjs');
 const {amountRule}=require('./tome_submissions.cjs');
@@ -199,14 +200,16 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
     const effects=names(order[0]);
     if(effects.length!==41||ranking.length!==41||ranking.some((r,i)=>r[0].formattedValue!==effects[i]))
       throw Error('Check effect order');
-    const entries=[],sizes=[],routes={},methodSlots={},recipeDates={},headers=[];
+    const entries=[],sizes=[],routes={},methodSlots={},methodCaptions={},recipeDates={},headers=[];
     for (const k of families.keys()) {
       const p=k+17;
       const sh=metadata.find(s=>s.properties.sheetId===baseId+p);
       const rows=at(p,1,1),header=rows[3],size=sh.properties.gridProperties.rowCount;
       headers.push(rows[2].slice(20,124).map(c=>c.formattedValue));
       if(header[0]?.formattedValue!=='Recipe ID'||header[8]?.formattedValue!=='Base'||header[9]?.formattedValue!=='Plotter'||
-         header[dateColumn-1]?.formattedValue!=='Date'||header[11]?.formattedValue!=='Method'||header[16]?.formattedValue!=='Method 6'||
+         header[dateColumn-1]?.formattedValue!=='Date'||
+         !(sourceHeaders.every((title,i)=>header[11+i]?.formattedValue===title)||
+           (header[11]?.formattedValue==='Method'&&header[16]?.formattedValue==='Method 6'))||
          header[125]?.formattedValue!=='Amount'||size<5||size>20000)throw Error('Check master header or capacity');
       sizes.push(size);
     }
@@ -226,6 +229,7 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
           // Null means occupied by a non-link, a note or a formula. Never overwrite it.
           const date=r[dateColumn-1];
           if(date?.userEnteredValue)recipeDates[uid]=date.userEnteredValue;
+          methodCaptions[uid]=methodColumns.map(col=>r[col-1]?.userEnteredValue?.stringValue??null);
           const slots=methodSlots[uid]=methodColumns.map(col=>{
             const c=r[col-1];
             return c?.hyperlink || (c?.note || (c?.userEnteredValue&&value(c)!=='—')?null:'');
@@ -238,7 +242,7 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
       }
     }
     const ingredientPrices=homePrices(priceData,headers[0].slice(0,58));
-    return {book,submissions,custom,pilotSheets,home,order:effects,entries,routes,methodSlots,recipeDates,sizes,headers,ingredientPrices,
+    return {book,submissions,custom,pilotSheets,home,order:effects,entries,routes,methodSlots,methodCaptions,recipeDates,sizes,headers,ingredientPrices,
       axes:{rows:axesRows.map(names),cols:names(axesCols[0])},ss:skirtColumns(ss[0],headers[0]),incumbents,publishedSalts};
   }
   async function checkTargets(plan,after=false){

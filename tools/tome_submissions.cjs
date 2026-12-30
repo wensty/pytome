@@ -1,5 +1,6 @@
 // Prepare one Sheets batch from a fresh snapshot. This module has no credentials.
 const {families, masterPlan, publishRows, methodCell, methodColumns, dateColumn, sheetId} = require('./tome_master.cjs');
+const {addSource,sourceLabels}=require('./tome_sources.cjs');
 
 const {tomeChallenges_}=require('./tome_challenges.cjs');
 const {customName}=require('./tome_names.cjs');
@@ -110,7 +111,7 @@ function recipeDay(value,fail) {
 // submissions, custom and home are arrays of CellData[] starting at A6, A6
 // and A13. The ledger uses the same sparse game IDs as master_catalog.identity.
 function acceptedUpdate({settings, results, entries, ledger, submissions, custom, home,
-                         ingredientPrices, masters, pilotSheets, methodSlots, recipeDates={}}) {
+                         ingredientPrices, masters, pilotSheets, methodSlots, methodCaptions, recipeDates={}}) {
   const requests = [], added = [], receipts = [], links = {}, methods = {}, next = {...ledger};
   const expectedLinks=new Map(), slotUpdates=new Map(), otherNames=new Map();
   const expectedDates=new Map();
@@ -242,16 +243,7 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
       const slots=slotUpdates.get(uid) || (ledger[key]?methodSlots?.[uid]?.slice():Array(methodColumns.length).fill(''));
       if(!slots || slots.length!==methodColumns.length)fail('Read the existing method slots');
       for(const url of incoming){
-        if(slots.includes(url))continue;
-        const primary=url===plot[0] || /^https?:\/\/(?:beta\.)?potionous\.app\/plotter\/?\?/i.test(url);
-        const index=primary&&slots[0]===''?0:slots.indexOf('',1);
-        if(index<0)fail('No free method slots. Keep the submission for review');
-        slots[index]=url;
-        if(ledger[key]){
-          // Add just this link to the existing recipe, preserving other routes, flags and comments.
-          requests.push({updateCells:{range:cells(sheetId(tab),target,methodColumns[index]),
-            fields:'userEnteredValue,userEnteredFormat.textFormat',rows:[{values:[methodCell(url)]}]}});
-        }
+        try { addSource(slots,url); } catch(error) { fail(error.message); }
       }
       slotUpdates.set(uid,slots);
       expectedLinks.set(uid,slots.filter(Boolean));
@@ -273,6 +265,20 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
   }
   if (paired && (tickets.size!==customById.size || [...tickets].some(id=>!customById.has(id))))
     throw Error('Mismatched ticket sets');
+  // Several tickets can add links to the same PT. Label each slot once, after all
+  // tickets are merged. Preserve custom captions, formulas, notes and existing URLs.
+  for(const [uid,slots] of slotUpdates){
+    const old=methodSlots?.[uid];
+    if(!old || slots.every((u,i)=>u===old[i]))continue;
+    const {tab,target}=receipts.find(r=>r.uid===uid);
+    const before=sourceLabels(old), labels=sourceLabels(slots);
+    slots.forEach((url,i)=>{
+      if(!url)return;
+      if(old[i]!=='' && (labels[i]===before[i] || methodCaptions?.[uid]?.[i]!==before[i]))return;
+      requests.push({updateCells:{range:cells(sheetId(tab),target,methodColumns[i]),
+        fields:'userEnteredValue,userEnteredFormat.textFormat',rows:[{values:[methodCell(url,labels[i])]}]}});
+    });
+  }
   for (const tab of families) {
     if (ends[tab]===undefined || !added.some(e=>e[1]===tab)) continue;
     const primary={},others={};
@@ -318,7 +324,7 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
     requests.push({updateCells:{range:cells(submissionId,source,2),fields:'userEnteredValue',
       rows:[{values:[{userEnteredValue:{stringValue:status}}]}]}});
   }
-  return {requests,added,receipts,links,methods,expectedLinks,expectedDates,otherNames,ledger:next};
+  return {requests,added,receipts,links,methods,expectedLinks,expectedSlots:slotUpdates,expectedDates,otherNames,ledger:next};
 }
 
 module.exports = {acceptedUpdate,amountRule,quickChoices,newEntryFormula};

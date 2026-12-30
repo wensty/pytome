@@ -90,6 +90,45 @@ test('multiple routes and duplicate approvals share one ID and preserve every un
   data.submissions[0][3]=value(post+'\nnot a link');
   assert.throws(()=>acceptedUpdate(data),/Invalid instruction/);
 });
+test('J and L stay reserved even when extra routes arrive before any media',()=>{
+  const {sourceSlots,sourceLabels}=require('../tools/tome_sources.cjs');
+  const {deflateSync}=require('node:zlib');
+  const route=d=>'https://potionous.app/plotter?data='+Buffer.concat([Buffer.of(1),deflateSync(
+    JSON.stringify({plotItems:[{type:'stir-cauldron',distance:3},{type:'pour-solvent',distance:d}]}))]).toString('base64url');
+  const a=route(2),b=route(3),media='https://www.bilibili.com/video/sample',post='https://discord.com/channels/1/2/3';
+  assert.deepEqual(sourceSlots([media,post]),['',media,post,'','','','']);
+  assert.deepEqual(sourceSlots([a,b]),[a,'',b,'','','','']);
+  const slots=sourceSlots([a,b,media,a,post]);
+  assert.deepEqual(slots,[a,media,b,post,'','','']);
+  assert.deepEqual(sourceLabels(slots).slice(0,4),['Plotter 1/2\nPour 2','Bilibili 1/2','Plotter 2/2\nPour 3','Discord 2/2']);
+  const data=snapshot();
+  data.submissions[0][3]=value(a+'\n'+b);
+  const out=acceptedUpdate(data);
+  const writes=out.requests.map(q=>q.updateCells).filter(q=>q?.start?.sheetId===722406337);
+  const at=i=>writes.find(q=>q.start.columnIndex===i).rows[0].values;
+  assert.equal(at(9)[0].userEnteredValue.stringValue,'Plotter 1/2\nPour 2');
+  assert.ok(!at(11)[0].userEnteredValue);
+  assert.equal(at(11)[1].userEnteredFormat.textFormat.link.uri,b);
+  assert.throws(()=>sourceSlots([1,2,3,4,5,6,7].map(route)),/free method slots/);
+});
+test('a later route relabels only a generated primary and preserves the media slot',()=>{
+  const data=snapshot(),primary='https://potionous.app/plotter?data=s1',other='https://beta.potionous.app/plotter?data=s2';
+  const uid='PT-00002';
+  data.ledger['0|0=3|0=1|0=5']={uid,tab:'Single',row:5};
+  data.masters.Single.ids[4]=uid;
+  data.methodSlots={[uid]:[primary,'','','','','','']};
+  data.methodCaptions={[uid]:['Open']};
+  data.submissions[0][11]=value(other);
+  data.submissions[4][11]=value(other);
+  const updates=()=>acceptedUpdate(data).requests.map(r=>r.updateCells)
+    .filter(r=>r?.range?.sheetId===722406337&&r.range.startColumnIndex<17);
+  const writes=updates();
+  assert.deepEqual(writes.map(r=>r.range.startColumnIndex),[9,12]);
+  assert.deepEqual(writes.map(r=>r.rows[0].values[0].userEnteredValue.stringValue),['Plotter 1/2','Plotter 2/2']);
+  assert.equal(writes[0].rows[0].values[0].userEnteredFormat.textFormat.link.uri,primary);
+  data.methodCaptions[uid][0]='Handwritten';
+  assert.deepEqual(updates().map(r=>r.range.startColumnIndex),[12]);
+});
 test('a duplicate appends only to empty slots, failing safely at capacity',()=>{
   const data=snapshot(),post='https://example.org/new',old='https://example.org/old';
   const row=data.submissions[0];
