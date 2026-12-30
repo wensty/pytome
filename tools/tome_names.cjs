@@ -10,7 +10,11 @@ function tomeNameHint_() {
 
 function nameHelpers(r) {
   const f=r+1;
-  const auto='=IF(AND(B'+r+'<>"",COUNTA(I'+r+':AW'+r+')=0),B'+r+',AX'+r+')';
+  // BB is a compact label for the two narrow input tabs. AX and the
+  // publisher retain every tier even when there are more than five icons.
+  const count='COUNTIF(I'+f+':AW'+f+',">0")';
+  const brief='IF(AND(LEN(AX'+r+')>25,'+count+'>1),LEFT(AX'+r+',FIND(" + ",AX'+r+')-1)&" + "&('+count+'-1)&" more",AX'+r+')';
+  const auto='=IF(AND(B'+r+'<>"",COUNTA(I'+r+':AW'+r+')=0),B'+r+','+brief+')';
   const name='TRIM(B'+f+'&"")';
   const display='=IF(AY'+r+'=0,"Add effects",IF(OR(ISFORMULA(B'+f+'),'+name+'=""),BB'+f+','+name+'))';
   return [display,auto];

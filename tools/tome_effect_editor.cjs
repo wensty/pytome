@@ -2,6 +2,7 @@
 // Keep input rows in place by inserting the result rows from bottom to top.
 const editor = 722406341, submission = 722406340;
 const {tomeNameFormula_,tomeNameHint_,nameHelpers}=require('./tome_names.cjs');
+const editorHint='B · Quick pick     C · Find effect or withdraw\nRename beside Final for Other Recipes. Clear to reset.';
 const nameNote='Choose a starting point. Tiers entered above Final override it. Type a name beside Final to file in Other Recipes. Clear the name to use the automatic label again.';
 const ink='693D2C', dark='452519', wine='742E23', sand='D9BD94', pale='F7E7C5', paper='E0C59D', gold='F1CC83';
 const rgb=h=>Object.fromEntries(['red','green','blue'].map((key,i)=>[key,parseInt(h.slice(i*2,i*2+2),16)/255]));
@@ -84,7 +85,7 @@ function editorMigration({book,names,presets,choices,colors,rowCount,columnCount
       dim('ROWS',5,5,{pixelSize:26}),dim('ROWS',2,2,{pixelSize:44}),
       {updateDimensionGroup:{dimensionGroup:{range:{sheetId:editor,dimension:'ROWS',startIndex:2,endIndex:3},depth:1,collapsed:false},fields:'collapsed'}},
       dim('ROWS',3,3,{hiddenByUser:false}),
-      value(2,1,'B · Quick pick     C · Find an effect or withdraw a draft'),
+      value(2,1,editorHint),
       value(3,1,tomeNameHint_()),
       value(4,1,'Blank keeps the preset   ·   1–3 sets a tier   ·   0 removes it'),
       value(2,4,'Click the ticket to return to your submission.'),
@@ -162,4 +163,4 @@ function editorMigration({book,names,presets,choices,colors,rowCount,columnCount
   return req;
 }
 
-module.exports={editorMigration,editorCatalog,finderFormula,finderRule,nameRule,nameNote};
+module.exports={editorMigration,editorCatalog,finderFormula,finderRule,nameRule,nameNote,editorHint};
