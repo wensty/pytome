@@ -59,6 +59,26 @@ test('file by complete effect tiers and stable tickets, preserving excess tiers 
   for (const r of out.receipts) data.submissions[r.source-6][1]=value(r.status);
   assert.deepEqual(acceptedUpdate({...data,ledger:out.ledger}).requests,[]);
 });
+test('compact masters keep quantities, challenges and prices aligned with more than five extras',()=>{
+  const data=snapshot();
+  data.settings.indexed=true;
+  const urls=Array.from({length:9},(_,i)=>'https://potionous.app/plotter?data=r'+i);
+  data.submissions[0][3]=value(urls.join('\n'));
+  const out=acceptedUpdate(data);
+  assert.deepEqual(out.expectedSlots.get('PT-00002'),[urls[0],'',...urls.slice(1)]);
+  const writes=out.requests.map(q=>q.updateCells).filter(q=>q?.start?.sheetId===722406337);
+  const at=i=>writes.find(q=>q.start.columnIndex===i).rows[0].values;
+  assert.equal(at(11).length,1);
+  assert.equal(at(13)[0].userEnteredValue.numberValue,10.4);
+  assert.equal(at(13)[3].userEnteredValue.numberValue,1);
+  assert.equal(at(13)[61].userEnteredValue.numberValue,5);
+  assert.equal(at(13)[66].userEnteredValue.numberValue,3);
+  const amount=out.requests.find(q=>q.repeatCell).repeatCell;
+  assert.equal(amount.range.startColumnIndex,121);
+  assert.match(amount.cell.userEnteredValue.formulaValue,/Q5:BV5.*CA5/);
+  assert.ok(out.requests.some(q=>q.copyPaste?.destination.startColumnIndex===122));
+  assert.match(amountRule(722406340,6,7,true)[1].repeatCell.cell.userEnteredValue.formulaValue,/U6:BZ6/);
+});
 test('retain a method link and a script-labelled Plotter URL separately',()=>{
   const data=snapshot(), url='https://potionous.app/plotter?data=sample', method='https://discord.com/channels/1/2/3';
   data.submissions[0][3]={...value('Discord'),hyperlink:method};

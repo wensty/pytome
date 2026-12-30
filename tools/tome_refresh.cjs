@@ -8,6 +8,7 @@ const {families,sheetId} = require('./tome_master.cjs');
 const {TOME_SUB_NAME,TOME_FX_NAME}=require('./tome_access.cjs');
 const {acceptedUpdate} = require('./tome_submissions.cjs');
 const {organize,rebaseLinks,verifyLinks}=require('./tome_organize.cjs');
+const {indexUpdates}=require('./tome_source_index.cjs');
 
 const {stampReceipts,maintainQueue}=require('./tome_retention.cjs');
 const root=path.resolve(__dirname,'..');
@@ -45,7 +46,7 @@ function prepare(snapshot,schema) {
   const elements=('Life Death Water Fire Earth Life Magic Explosion Water Air Earth Water Life Fire '+
     'Magic Earth Death Earth Water Water Death Air Life Fire Water Earth Explosion Fire Magic Life '+
     'Explosion Explosion Air Fire Magic Water Air Air Magic Magic Death').split(' ');
-  const settings={order,salts,sheetId:snapshot.book,meta:{},elements};
+  const settings={order,salts,sheetId:snapshot.book,meta:{},elements,indexed:!!snapshot.sourceIndex};
   if(snapshot.headers?.some(row=>!same(row,[...schema.herbs,...salts,...schema.effects]))||
      home.some((row,i)=>row[1]?.formattedValue && row[1].formattedValue!==salts[i]))
     throw Error('Check ingredient, salt and effect headers');
@@ -90,7 +91,7 @@ function plan(snapshot,{audit=false,regroup=false,schema=python(),compute=python
   }
   const entries=archive.entries.concat(added);
   const tabs=new Set(regroup?['Single','Legendary']:added.map(e=>e[1]));
-  const layout=organize(entries,schema.effects,snapshot.order,tabs);
+  const layout=organize(entries,schema.effects,snapshot.order,tabs,snapshot.sourceIndex?120:124);
   const relocated=entries.map(e=>{
     const target=layout.positions.get(e[0]);
     if(!target)return e;
@@ -99,6 +100,19 @@ function plan(snapshot,{audit=false,regroup=false,schema=python(),compute=python
   for(const receipt of receipts)receipt.target=layout.positions.get(receipt.uid)??receipt.target;
   if(tabs.size)Object.assign(summary,{moved:layout.moves.length,shifted:layout.positions.size});
   requests.push(...layout.requests);
+  let expectedIndex;
+  if(snapshot.sourceIndex){
+    const titles=new Map(snapshot.entries.map(e=>[e[0],e[3]])),records=new Map();
+    for(const [uid,tab,row,,,base] of relocated){
+      const slots=update.expectedSlots.get(uid)??snapshot.methodSlots[uid];
+      if(slots?.length>2)records.set(uid,{uid,tab,row,slots,base:maps[base],
+        title:update.newTitles.get(uid)??titles.get(uid),more:snapshot.more?.[uid]});
+    }
+    const changes=indexUpdates(snapshot.book,snapshot.sourceIndex,records);
+    requests.push(...changes.requests);
+    expectedIndex=changes.expected;
+    summary.additionalSources=expectedIndex.length;
+  }
   let calculation, delta;
   if (added.length || audit) {
     calculation=compute({entries:archive.entries,added,prices:snapshot.ingredientPrices,rates,
@@ -115,7 +129,7 @@ function plan(snapshot,{audit=false,regroup=false,schema=python(),compute=python
       yields:after.salts.map((s,i)=>s.yields.map((v,j)=>[before.salts[i].yields[j],v]))});
   }
   summary.requests=requests.length;
-  return {requests,receipts,added,summary,calculation,delta,layout,relocated,
+  return {requests,receipts,added,summary,calculation,delta,layout,relocated,expectedIndex,
     expectedLinks:update.expectedLinks,expectedSlots:update.expectedSlots,expectedDates:update.expectedDates,otherNames:update.otherNames};
 }
 
@@ -172,8 +186,8 @@ async function publish(client,apply,options) {
     result.requests.push(...repairs.requests);
     out.links=repairs.requests.length;
     out.requests=result.requests.length;
-    if(Buffer.byteLength(JSON.stringify(result.requests))>1900000)throw Error('Oversized library change');
   }
+  if(Buffer.byteLength(JSON.stringify(result.requests))>1900000)throw Error('Oversized library change');
   await client.checkTargets(result);
   if(!apply)return out;
   if(!same(snapshot,await client.read()))throw Error('Inputs changed during calculation. Retry with a fresh snapshot.');
@@ -182,6 +196,8 @@ async function publish(client,apply,options) {
   stampReceipts(result,snapshot.submissions,new Date());
   await client.write(result.requests);
   const after=await client.read();
+  if(result.expectedIndex&&!same(result.expectedIndex,after.sourceIndex?.rows))
+    throw Error('Check the published source index');
   const imported=new Map(after.entries.map(e=>[e[0],e]));
   if(links){
     if(imported.size!==result.relocated.length)throw Error('Check library size');
@@ -236,7 +252,7 @@ async function main(args) {
 // Only report locations in the checked-in adapter. Error messages may contain
 // untrusted cell contents, route URLs or identifiers from the private workbook.
 function failureLocation(error) {
-  const allowed=['tome_sheets','tome_refresh','tome_submissions','tome_results','tome_master','tome_organize','tome_access','tome_clock','tome_queue','tome_retention'];
+  const allowed=['tome_sheets','tome_refresh','tome_submissions','tome_results','tome_master','tome_organize','tome_access','tome_clock','tome_queue','tome_retention','tome_sources','tome_source_index'];
   const frames=[];
   for(const line of String(error?.stack||'').split('\n').slice(1)){
     const match=/[\\/](tome_\w+)\.cjs:(\d{1,5}):\d+\)?$/.exec(line);

@@ -10,7 +10,7 @@ function compare(a,b){
   return 0;
 }
 
-function organize(entries,effects,order,tabs){
+function organize(entries,effects,order,tabs,lastColumn=124){
   const requests=[],positions=new Map(),moves=[];
   for(const tab of ['Single','Legendary']){
     if(!tabs.has(tab))continue;
@@ -49,7 +49,7 @@ function organize(entries,effects,order,tabs){
       const boundary=i===0||compare(rows[i].key.slice(0,2),rows[i-1].key)!==0;
       const [red,green,blue]=boundary?[130,82,51]:[177,143,103];
       requests.push({updateBorders:{range:{sheetId:id,startRowIndex:i+4,endRowIndex:i+5,
-        startColumnIndex:0,endColumnIndex:124},top:{style:'SOLID',colorStyle:{
+        startColumnIndex:0,endColumnIndex:lastColumn},top:{style:'SOLID',colorStyle:{
           rgbColor:{red:red/255,green:green/255,blue:blue/255}}}}});
     }
   }

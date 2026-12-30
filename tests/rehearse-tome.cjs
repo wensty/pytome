@@ -36,14 +36,29 @@ const mock={
   write:async requests=>{
     writes++;
     const rows=new Map();
+    const index=snapshot.sourceIndex,jumps=[];
+    const columns=index?[10,12]:methodColumns;
     for(const q of requests){
       // The value map below simulates cell updates. Formatting and protection
       // behaviour are deliberately left to online testing.
+      if(index&&q.insertDimension?.range.sheetId===722406342){
+        const {startIndex,endIndex}=q.insertDimension.range;
+        index.rows.splice(startIndex-4,0,...Array(endIndex-startIndex).fill(null));
+        index.size+=endIndex-startIndex;
+      }
+      if(index&&q.appendDimension?.sheetId===722406342)index.size+=q.appendDimension.length;
       if(!q.updateCells)continue;
       const {start,range,rows:block,fields}=q.updateCells;
       const page=(range||start).sheetId-722406320;
       const row=(range?.startRowIndex??start?.rowIndex)+1;
       const col=(range?.startColumnIndex??start?.columnIndex)+1;
+      if(page===22){
+        const values=block[0].values,uri=k=>values[k].userEnteredFormat.textFormat.link.uri;
+        if(values.length===1)index.rows[row-5].back=uri(0);
+        else index.rows[row-5]={uid:literal(values[0].userEnteredValue),url:uri(5),back:uri(0),
+          values:values.map(v=>literal(v.userEnteredValue))};
+        continue;
+      }
       for(const [j,line] of block.entries())for(const [i,c] of line.values.entries()){
         const r=row+j,k=col+i;
         if(page===20){
@@ -65,10 +80,11 @@ const mock={
             (snapshot.recipeDates??={})[uid]=c.userEnteredValue;
             continue;
           }
-          const slot=methodColumns.indexOf(k);
+          if(index&&k===13){jumps.push([page-17,r,c]);continue;}
+          const slot=columns.indexOf(k);
           if(slot!==-1&&snapshot.methodSlots){
             const uid=old?.[0]??rows.get(key)?.[0];
-            const slots=snapshot.methodSlots[uid]??=Array(methodColumns.length).fill('');
+            const slots=snapshot.methodSlots[uid]??=Array(columns.length).fill('');
             const url=c.userEnteredFormat?.textFormat?.link?.uri||'';
             if(old&&slots[slot]!=='')assert.equal(slots[slot],url);
             slots[slot]=url;
@@ -91,6 +107,7 @@ const mock={
     }
     for(const [key,r] of rows){
       const [tab,index]=key.split(',').map(Number);
+      if(snapshot.sourceIndex)r.splice(13,0,null,null,null,null);
       const pairs=(a,b)=>r.slice(a,b).flatMap((n,i)=>n?[[i,n]]:[]);
       snapshot.entries.push([r[0],tab,index,r[1],[],r[8],pairs(83,124),pairs(20,78),pairs(78,83),r[18],r[17]]);
       if(snapshot.sizes)snapshot.sizes[tab]=Math.max(snapshot.sizes[tab],index);
@@ -102,6 +119,14 @@ const mock={
         if(e[2]===from)e[2]=to;
         else if(e[2]>=to&&e[2]<from)e[2]++;
       }
+    }
+    if(index){
+      for(const [tab,r,c] of jumps){
+        const [uid]=snapshot.entries.find(e=>e[1]===tab&&e[2]===r);
+        snapshot.more[uid]={url:c.userEnteredFormat.textFormat.link.uri,label:literal(c.userEnteredValue)};
+      }
+      for(const slots of Object.values(snapshot.methodSlots))slots.length=2;
+      for(const {uid,url} of index.rows)snapshot.methodSlots[uid].push(url);
     }
   }
 };

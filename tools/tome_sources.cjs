@@ -1,4 +1,4 @@
-// J and L are reserved. Both providers share the five optional columns M-Q.
+// J and L are reserved. Older snapshots have five fixed slots after them.
 const {inflateSync}=require('node:zlib');
 const {isDeepStrictEqual}=require('node:util');
 
@@ -6,18 +6,20 @@ const methodColumns=[10,12,13,14,15,16,17];
 const sourceHeaders=['Media','Extra 1','Extra 2','Extra 3','Extra 4','Extra 5'];
 const isPlotter=url=>/^https?:\/\/(?:beta\.)?potionous\.app\/plotter\/?(?:[?#]|$)/i.test(url);
 
-function addSource(slots,url) {
+function addSource(slots,url,indexed=false) {
   if(slots.includes(url))return;
   const primary=isPlotter(url)?0:1;
   // Null denotes a manually occupied cell, even if it has no URL.
   const index=slots[primary]===''?primary:slots.indexOf('',2);
+  if(indexed&&(slots.filter(Boolean).length>=64||url.length>16000))throw Error('Source limit exceeded');
+  if(index<0&&indexed){slots.push(url);return;}
   if(index<0)throw Error('No free method slots. Keep the submission for review');
   slots[index]=url;
 }
 
-function sourceSlots(urls) {
-  const slots=Array(methodColumns.length).fill('');
-  for(const url of urls)if(url)addSource(slots,url);
+function sourceSlots(urls,indexed=false) {
+  const slots=Array(indexed?2:methodColumns.length).fill('');
+  for(const url of urls)if(url)addSource(slots,url,indexed);
   return slots;
 }
 
@@ -56,7 +58,8 @@ function routeHints(urls) {
     for(let i=0;i<Math.max(...routes.map(r=>r.length));i++){
       if(routes.every(r=>isDeepStrictEqual(r[i],routes[0][i])))continue;
       const hints=routes.map(r=>shortAction(r[i]));
-      return hints.every(s=>s&&s.length<=10)&&new Set(hints).size>1?hints:[];
+      if(!hints.every(s=>s&&s.length<=10)||new Set(hints).size===1)return [];
+      return {step:i+1,hints};
     }
   } catch {
     // Malformed and unsupported shares still keep their original URL and number.
@@ -65,7 +68,7 @@ function routeHints(urls) {
 }
 
 function sourceLabels(slots) {
-  const plotters=slots.filter(u=>u&&isPlotter(u)), hints=routeHints(plotters);
+  const plotters=slots.filter(u=>u&&isPlotter(u)), {hints=[]}=routeHints(plotters);
   const media=slots.filter(Boolean).length-plotters.length;
   let p=0,m=0;
   return slots.map(url=>{
@@ -82,4 +85,4 @@ function sourceLabels(slots) {
   });
 }
 
-module.exports={methodColumns,sourceHeaders,sourceSlots,sourceLabels,addSource};
+module.exports={methodColumns,sourceHeaders,sourceSlots,sourceLabels,addSource,isPlotter,routeHints};

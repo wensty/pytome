@@ -51,6 +51,24 @@ function ingredientTintRules(sheetId,firstColumn,items,spans){
 function methodCell(url,label) {
   return cell(label,{textFormat:text(wine,true,label.length>8?9:10,url)});
 }
+// Run only after checking M–Q and retaining every extra source in the index.
+// Native dimension edits move existing formula references and comments.
+function compactLayout(book,id){
+  const range={sheetId:id,dimension:'COLUMNS',startIndex:12,endIndex:17};
+  const put=(row,col,values,fields='userEnteredValue')=>({updateCells:{
+    start:{sheetId:id,rowIndex:row-1,columnIndex:col-1},rows:values.map(c=>({values:[c]})),fields}});
+  return [
+    {deleteDimensionGroup:{range}},
+    {unmergeCells:{range:{sheetId:id,startRowIndex:0,endRowIndex:3,startColumnIndex:12,endColumnIndex:17}}},
+    {deleteDimension:{range:{...range,startIndex:13}}},
+    {updateDimensionProperties:{range:{...range,endIndex:13},properties:{hiddenByUser:false,pixelSize:74},fields:'hiddenByUser,pixelSize'}},
+    put(1,13,[cell('Index  ›',{textFormat:text(gold,true,10,anchor(book,722406342,'A1'))})],
+      'userEnteredValue,userEnteredFormat.textFormat'),
+    put(2,13,[cell('Compare\nlinks'),cell('Sources'),cell('More')]),
+    put(2,9,[cell('Date shows the earliest known record.\nSelect +n in More to compare sources.')]),
+    put(2,17,[cell('Quantities are per potion. Row 3 lists ingredient names. CB–DP holds effect tiers.')])
+  ];
+}
 function masterPlan(settings,entries,results,links,tab,methods={},otherNames=new Map()){
   const k=families.indexOf(tab),id=sheetId(tab),title=names[k];
   if(k<0)throw Error('Unknown recipe family');
@@ -119,10 +137,10 @@ function masterPlan(settings,entries,results,links,tab,methods={},otherNames=new
     row[8]=cell(['Water','Oil','Wine','Unknown'][b],fmt(['B4CEE6','EAC47F','D8ACAD','F1B077'][b],dark,true));
     // Resolve any temporary import keys here. Only the brewing links are published.
     const keys=[uid,...refs],routes=keys.flatMap(k=>links[k]||[]),route=routes[0];
-    const slots=sourceSlots([route,...keys.flatMap(k=>methods[k]||[]),...routes.slice(1)]);
+    const slots=sourceSlots([route,...keys.flatMap(k=>methods[k]||[]),...routes.slice(1)],settings.indexed);
     const labels=sourceLabels(slots);
     row[9]=cell('—');
-    slots.forEach((url,j)=>{if(url)row[methodColumns[j]-1]=methodCell(url,labels[j]);});
+    slots.forEach((url,j)=>{if(url&&(!settings.indexed||j<2))row[methodColumns[j]-1]=methodCell(url,labels[j]);});
     row[17]=cell(cost);row[18]=cell(eq);row[19]=cell(Math.sqrt(h.reduce((n,[,a])=>n+a*a,0)));
     h.forEach(([i,v])=>row[20+i]=cell(v));s.forEach(([i,v])=>row[78+i]=cell(v));tiers.forEach(([i,t])=>row[83+i]=cell(t));
     data.push({r,uid,values:row});
@@ -158,7 +176,13 @@ function masterPlan(settings,entries,results,links,tab,methods={},otherNames=new
   format.push({setDataValidation:{range:grid(5,84,end,124),rule:{condition:{type:'ONE_OF_LIST',values:['1','2','3'].map(userEnteredValue=>({userEnteredValue}))},strict:true,showCustomUi:false}}});
   if(k===2)format.push({setDataValidation:{range:grid(5,9,end,9),rule:{condition:{type:'ONE_OF_LIST',values:['Water','Oil','Wine','Unknown'].map(userEnteredValue=>({userEnteredValue}))},strict:true,showCustomUi:true}}});
   if(data.length)groups.push({addFilterView:{filter:{title:'Explore '+names[k],range:grid(4,1,end,124)}}});
-  return {id,title,add,setup,data,format,groups};
+  if(settings.indexed){
+    // Set up the compact layout before writing rows. The submission publisher
+    // only consumes data when appending to an already initialized sheet.
+    groups.push(...compactLayout(settings.sheetId,id));
+    for(const d of data)d.values.splice(13,4);
+  }
+  return {id,title,add,setup,data,format,groups,indexed:!!settings.indexed};
 }
 
 // Only new rows receive IDs. Existing IDs and their discussion threads stay in A.
@@ -181,9 +205,10 @@ function publishRows(plan,current,{initialize=false,append=false}={}){
     const batch=(left,right)=>block.map(v=>({values:v.values.slice(left,right)}));
     write(start,1,batch(1,9),'userEnteredValue,userEnteredFormat.backgroundColor,userEnteredFormat.textFormat,note');
     // Do not clear the recipe date or its notes when rebuilding the links.
-    for(const [left,right] of [[9,10],[11,17]])
+    for(const [left,right] of [[9,10],[11,plan.indexed?12:17]])
       write(start,left,batch(left,right),'userEnteredValue,userEnteredFormat.textFormat,note');
-    write(start,17,batch(17,124),'userEnteredValue');
+    const offset=plan.indexed?4:0;
+    write(start,17-offset,batch(17-offset,124-offset),'userEnteredValue');
     a=b;
   }
   return out;
@@ -279,4 +304,4 @@ function homeLinks(plans,settings){
   updates.push(h);p.setup.push(h);
   return updates;
 }
-module.exports={attachDiscussionLinks,homeLinks,ingredientTintRules,masterPlan,publishRows,methodCell,methodColumns,dateColumn,anchor,sheetId,families,libraryTitles:names,lowlanderRuns};
+module.exports={attachDiscussionLinks,homeLinks,ingredientTintRules,masterPlan,publishRows,methodCell,methodColumns,dateColumn,anchor,sheetId,families,libraryTitles:names,lowlanderRuns,compactLayout};

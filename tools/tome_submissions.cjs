@@ -16,11 +16,12 @@ const cells = (id,r,c,last=c) => ({
 
 // Only a positive Philosopher's Salt amount confirms a zero-ingredient recipe.
 // Other salts don't change the classification. Empty tickets remain unmarked.
-function amountRule(sheetId,first,last) {
+function amountRule(sheetId,first,last,indexed=false) {
   const submission=sheetId===submissionId;
-  const column=submission?14:126, start='U', end='BZ';
+  const compact=indexed&&!submission;
+  const column=submission?14:compact?122:126, start=compact?'Q':'U', end=compact?'BV':'BZ';
   const inputs=start+first+':'+end+first;
-  const philo='CE'+first;
+  const philo=(compact?'CA':'CE')+first;
   const range={...cells(sheetId,first,column),endRowIndex:last};
   const zero='IF(COUNTIF('+philo+',">0")=1,"Z","")';
   const single='IF(MAX('+inputs+')=1,"B","L")';
@@ -114,7 +115,8 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
                          ingredientPrices, masters, pilotSheets, methodSlots, methodCaptions, recipeDates={}}) {
   const requests = [], added = [], receipts = [], links = {}, methods = {}, next = {...ledger};
   const expectedLinks=new Map(), slotUpdates=new Map(), otherNames=new Map();
-  const expectedDates=new Map();
+  const expectedDates=new Map(),newTitles=new Map();
+  const indexed=!!settings.indexed,offset=indexed?4:0;
   const ids = new Set(), positions = new Set(), ends = {Single:4, Legendary:4, Other:4};
   let serial = 0;
   for (const {uid,tab,row} of Object.values(ledger)) {
@@ -240,10 +242,10 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
     if(plot.length>1)fail('Keep one Plotter URL in L and put the others in Method');
     const incoming=[...new Set([...plot,...extra])];
     if(incoming.length){
-      const slots=slotUpdates.get(uid) || (ledger[key]?methodSlots?.[uid]?.slice():Array(methodColumns.length).fill(''));
-      if(!slots || slots.length!==methodColumns.length)fail('Read the existing method slots');
+      const slots=slotUpdates.get(uid) || (ledger[key]?methodSlots?.[uid]?.slice():Array(indexed?2:methodColumns.length).fill(''));
+      if(!slots || (indexed?slots.length<2:slots.length!==methodColumns.length))fail('Read the existing method slots');
       for(const url of incoming){
-        try { addSource(slots,url); } catch(error) { fail(error.message); }
+        try { addSource(slots,url,indexed); } catch(error) { fail(error.message); }
       }
       slotUpdates.set(uid,slots);
       expectedLinks.set(uid,slots.filter(Boolean));
@@ -273,7 +275,7 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
     const {tab,target}=receipts.find(r=>r.uid===uid);
     const before=sourceLabels(old), labels=sourceLabels(slots);
     slots.forEach((url,i)=>{
-      if(!url)return;
+      if(!url||(indexed&&i>=2))return;
       if(old[i]!=='' && (labels[i]===before[i] || methodCaptions?.[uid]?.[i]!==before[i]))return;
       requests.push({updateCells:{range:cells(sheetId(tab),target,methodColumns[i]),
         fields:'userEnteredValue,userEnteredFormat.textFormat',rows:[{values:[methodCell(url,labels[i])]}]}});
@@ -287,16 +289,17 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
       if(slots){primary[uid]=slots[0];others[uid]=slots.slice(1).filter(Boolean);}
     }
     const plan = masterPlan(settings,added,results,primary,tab,others,otherNames), m = masters[tab];
+    for(const d of plan.data)newTitles.set(d.uid,d.values[1].userEnteredValue.stringValue);
     if (ends[tab]>m.rowCount) {
       requests.push({appendDimension:{sheetId:plan.id,dimension:'ROWS',length:ends[tab]-m.rowCount}});
       requests.push({updateDimensionProperties:{range:{sheetId:plan.id,dimension:'ROWS',
         startIndex:m.rowCount,endIndex:ends[tab]},properties:{pixelSize:40},fields:'pixelSize'}});
       for (const pasteType of ['PASTE_FORMAT','PASTE_DATA_VALIDATION'])
-        requests.push({copyPaste:{source:cells(plan.id,m.rowCount,1,133),pasteType,
-          destination:{...cells(plan.id,m.rowCount+1,1,133),endRowIndex:ends[tab]}}});
+        requests.push({copyPaste:{source:cells(plan.id,m.rowCount,1,133-offset),pasteType,
+          destination:{...cells(plan.id,m.rowCount+1,1,133-offset),endRowIndex:ends[tab]}}});
     }
     requests.push(...publishRows(plan,m.ids,{append:true}));
-    requests.push(...amountRule(plan.id,added.find(e=>e[1]===tab)[2],ends[tab]));
+    requests.push(...amountRule(plan.id,added.find(e=>e[1]===tab)[2],ends[tab],indexed));
   }
   // Append rows first. One date write per PT ID, before the library is sorted.
   for(const [uid,day] of expectedDates){
@@ -307,13 +310,13 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
   for (const {ticket,source,target,tab,status} of receipts) {
     // The remaining six codes are explicitly supplied by contributors.
     if (status==='Filed') requests.push({copyPaste:{source:cells(submissionId,source,15,20),
-      destination:cells(sheetId(tab),target,127,132),pasteType:'PASTE_VALUES'}});
+      destination:cells(sheetId(tab),target,127-offset,132-offset),pasteType:'PASTE_VALUES'}});
     if(status==='Filed'){
       const inputs=submissions[source-6];
       const {type,salt}=tomeChallenges_(Array.from({length:63},(_,i)=>Number(literal(inputs[20+i]))));
       for(const [col,code] of [[15,type],[19,salt]]){
         if(code&&literal(inputs[col-1])==='')requests.push({updateCells:{
-          range:cells(sheetId(tab),target,col+112),fields:'userEnteredValue',
+          range:cells(sheetId(tab),target,col+112-offset),fields:'userEnteredValue',
           rows:[{values:[{userEnteredValue:{stringValue:code}}]}]}});
       }
     }
@@ -324,7 +327,7 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
     requests.push({updateCells:{range:cells(submissionId,source,2),fields:'userEnteredValue',
       rows:[{values:[{userEnteredValue:{stringValue:status}}]}]}});
   }
-  return {requests,added,receipts,links,methods,expectedLinks,expectedSlots:slotUpdates,expectedDates,otherNames,ledger:next};
+  return {requests,added,receipts,links,methods,expectedLinks,expectedSlots:slotUpdates,expectedDates,newTitles,otherNames,ledger:next};
 }
 
 module.exports = {acceptedUpdate,amountRule,quickChoices,newEntryFormula};

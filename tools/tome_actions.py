@@ -23,7 +23,7 @@ class RefreshFailed(RuntimeError):
 
 def failure_location(stderr):
     last = (stderr or "").strip().splitlines()[-1:] or [""]
-    frame = r"tome_(?:sheets|refresh|submissions|results|master|organize|access|clock|queue|retention):[0-9]{1,5}"
+    frame = r"tome_(?:sheets|refresh|submissions|results|master|organize|access|clock|queue|retention|sources|source_index):[0-9]{1,5}"
     match = re.fullmatch(rf"TOME_FAILURE ((?:unknown|{frame}(?: {frame}){{0,2}})(?: HTTP [45][0-9]{{2}})?)", last[0])
     return match[1] if match else "unknown"
 
@@ -85,6 +85,8 @@ def run_job(env, get, post, launch=subprocess.run):
     status = "Published and verified" if summary.get("applied") else ("No approvals" if apply else "Dry run")
     message = (f"{status} · Accepted {int(summary['accepted'])} · "
                f"Filed {int(summary.get('Filed', 0))} · Duplicate {int(summary.get('Duplicate', 0))}")
+    if "additionalSources" in summary:
+        message += f" · Additional sources {int(summary['additionalSources'])}"
     if summary.get("recalculated"):
         counts = summary.get("changed", {})
         solver = "rerun" if summary.get("reranSolver") else "reused"
