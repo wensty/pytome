@@ -11,7 +11,12 @@ function addSource(slots,url,indexed=false) {
   if(indexed&&slots[primary]===null)throw Error('Check manually occupied primary source');
   const index=slots[primary]===''?primary:slots.indexOf('',2);
   if(indexed&&(slots.filter(Boolean).length>=64||url.length>16000))throw Error('Source limit exceeded');
-  if(index<0&&indexed){slots.push(url);return;}
+  if(index<0&&indexed){
+    // Rebuild the same slot order regardless of the two index rows' positions.
+    const media=primary===0?slots.findIndex((u,i)=>i>=2&&!isPlotter(u)):-1;
+    slots.splice(media<0?slots.length:media,0,url);
+    return;
+  }
   if(index<0)throw Error('No free method slots. Keep the submission for review');
   slots[index]=url;
 }

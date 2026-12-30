@@ -6,6 +6,7 @@ const fs=require('node:fs');
 const {simulate,execute,python}=require('../tools/tome_refresh.cjs');
 const {verifyTargets}=require('../tools/tome_sheets.cjs');
 const {methodColumns,dateColumn}=require('../tools/tome_master.cjs');
+const {addSource}=require('../tools/tome_sources.cjs');
 const read=path=>JSON.parse(fs.readFileSync(path,'utf8'));
 const raw=read(process.argv[2]);
 const schema=python();
@@ -46,16 +47,20 @@ const mock={
         index.rows.splice(startIndex-4,0,...Array(endIndex-startIndex).fill(null));
         index.size+=endIndex-startIndex;
       }
-      if(index&&q.appendDimension?.sheetId===722406342)index.size+=q.appendDimension.length;
+      if(index&&q.appendDimension?.sheetId===722406342){
+        if(q.appendDimension.dimension==='COLUMNS')index.width=(index.width||6)+q.appendDimension.length;
+        else index.size+=q.appendDimension.length;
+      }
       if(!q.updateCells)continue;
       const {start,range,rows:block,fields}=q.updateCells;
       const page=(range||start).sheetId-722406320;
       const row=(range?.startRowIndex??start?.rowIndex)+1;
       const col=(range?.startColumnIndex??start?.columnIndex)+1;
       if(page===22){
+        if(row<5)continue;
         const values=block[0].values,uri=k=>values[k].userEnteredFormat.textFormat.link.uri;
         if(values.length===1)index.rows[row-5].back=uri(0);
-        else index.rows[row-5]={uid:literal(values[0].userEnteredValue),url:uri(5),back:uri(0),
+        else index.rows[row-5]={uid:literal(values[0].userEnteredValue),urls:values.slice(4).map((_,i)=>uri(4+i)),back:uri(0),
           values:values.map(v=>literal(v.userEnteredValue))};
         continue;
       }
@@ -128,7 +133,7 @@ const mock={
         snapshot.jumps[uid+'#'+columns.indexOf(k)]={url:c.userEnteredFormat.textFormat.link.uri,label:literal(c.userEnteredValue)};
       }
       for(const slots of Object.values(snapshot.methodSlots))slots.length=2;
-      for(const {uid,url} of index.rows)snapshot.methodSlots[uid].push(url);
+      for(const {uid,urls} of index.rows)for(const url of urls.slice(1))addSource(snapshot.methodSlots[uid],url,true);
     }
   }
 };

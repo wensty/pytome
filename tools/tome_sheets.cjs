@@ -251,7 +251,7 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
     }
     let sourceIndex;
     if(indexed){
-      const sheets=await get([ref(22,'A:F')],'userEnteredValue,hyperlink,note',true);
+      const sheets=await get([ref(22,'A:BP')],'userEnteredValue,hyperlink,note',true);
       sourceIndex=readIndex(sheets[0],region(sheets,22,1,1),methodSlots,jumps,book);
     }
     for(const [uid,slots] of Object.entries(methodSlots)){

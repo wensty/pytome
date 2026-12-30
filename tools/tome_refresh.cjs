@@ -111,7 +111,7 @@ function plan(snapshot,{audit=false,regroup=false,schema=python(),compute=python
     const changes=indexUpdates(snapshot.book,snapshot.sourceIndex,records);
     requests.push(...changes.requests);
     expectedIndex=changes.expected;
-    summary.additionalSources=expectedIndex.length;
+    summary.additionalSources=expectedIndex.reduce((n,r)=>n+r.urls.length-1,0);
   }
   let calculation, delta;
   if (added.length || audit) {

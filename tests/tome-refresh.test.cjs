@@ -65,17 +65,22 @@ test('index inserts keep PT blocks together and repair jumps in both directions'
   const records=new Map(['PT-00001','PT-00002'].map((uid,j)=>[uid,{uid,row:5+j,tab:'Legendary',
     title:'Potion',base:'Oil',slots:['','https://example.org/main','https://example.org/alt'+j]}]));
   const first=indexUpdates('book',{size:5,rows:[]},records);
+  records.get('PT-00001').slots[0]='https://potionous.app/plotter?data=one';
+  records.get('PT-00001').slots.push('https://potionous.app/plotter?data=two');
   records.get('PT-00001').slots.push('https://example.org/another');
   records.get('PT-00002').row=8;
   const next=indexUpdates('book',{size:6,rows:first.expected},records);
   assert.equal(next.requests.find(q=>q.insertDimension).insertDimension.range.startIndex,5);
   assert.deepEqual(next.expected.map(v=>v.uid),['PT-00001','PT-00001','PT-00002']);
+  assert.equal(next.expected[0].urls.length,3);
+  assert.equal(next.expected[1].urls.length,2);
+  assert.equal(next.requests.find(q=>q.appendDimension).appendDimension.dimension,'COLUMNS');
   assert.equal(next.expected[2].back,anchor('book',baseId+18,'A8'));
   const jump=next.requests.find(q=>q.updateCells?.range?.sheetId===baseId+18&&q.updateCells.range.startRowIndex===7);
   assert.equal(jump.updateCells.range.startColumnIndex,11);
   assert.equal(jump.updateCells.rows[0].values[0].userEnteredFormat.textFormat.link.uri,anchor('book',indexId,'A7'));
 });
-test('each category jumps to its own first pair, while single media links remain direct',()=>{
+test('each category jumps to its own row, while single media links remain direct',()=>{
   const {indexUpdates,indexId}=require('../tools/tome_source_index.cjs');
   const uid='PT-00001',plot='https://potionous.app/plotter?data=',post='https://example.org/';
   const record={uid,title:'Healing',base:'Water',tab:'Single',row:6,slots:[plot+'a',post+'a',plot+'b']};
@@ -85,6 +90,32 @@ test('each category jumps to its own first pair, while single media links remain
   assert.deepEqual(jumps(),[[9,anchor('book',indexId,'A5')]]);
   record.slots.push(post+'b');
   assert.deepEqual(jumps(),[[9,anchor('book',indexId,'A5')],[11,anchor('book',indexId,'A6')]]);
+});
+test('parallel sources round-trip across mixed categories with stable per-category order',()=>{
+  const {indexUpdates,indexId,headings,readIndex}=require('../tools/tome_source_index.cjs');
+  const {sourceSlots}=require('../tools/tome_sources.cjs');
+  const uid='PT-00035',p='https://potionous.app/plotter?data=',m='https://example.org/';
+  const slots=sourceSlots([m+1,m+2,p+1,m+3,p+2,p+3,p+4],true);
+  assert.deepEqual(slots,[p+1,m+1,p+2,p+3,p+4,m+2,m+3]);
+  const old={size:5,rows:[]},record={uid,title:'Potion',base:'Oil',row:7,tab:'Other',slots};
+  const result=indexUpdates('book',old,new Map([[uid,record]]));
+  const sheet={properties:{gridProperties:{rowCount:6,columnCount:8}},protectedRanges:[{range:{sheetId:indexId}}]};
+  const lines=[[],[],[],[...headings,'Link 3','Link 4'].map(v)];
+  const jumps={},target={[uid]:['','']};
+  for(const {updateCells:c} of result.requests)if(c&&c.range.startRowIndex>=4){
+    const row=c.rows[0].values.map(v=>({...v,hyperlink:v.userEnteredFormat.textFormat.link?.uri}));
+    if(c.range.sheetId===indexId)lines.push(row);
+    else {
+      const k=c.range.startColumnIndex===9?0:1;
+      jumps[uid+'#'+k]={url:target[uid][k]=row[0].hyperlink,label:row[0].userEnteredValue.stringValue};
+    }
+  }
+  const index=readIndex(sheet,lines,target,jumps,'book');
+  assert.deepEqual(target[uid],slots);
+  assert.deepEqual(index.rows,result.expected);
+  assert.deepEqual(indexUpdates('book',index,new Map([[uid,{...record,jumps}]])).requests,[]);
+  lines[4][6]={};
+  assert.throws(()=>readIndex(sheet,lines,{[uid]:['','']},jumps,'book'),/records/);
 });
 test('insert complete rows by effect, descending tier, base, salt, equivalent and cost',()=>{
   const entry=(n,i,t,base,eq,gold,salt=false)=>['PT-'+n,'Single',4+n,null,[],base,[[i,t]],[],
