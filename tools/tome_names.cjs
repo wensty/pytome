@@ -5,7 +5,7 @@ function tomeNameFormula_(r) {
 }
 
 function tomeNameHint_() {
-  return 'Rename beside Final to file in Other Recipes. Clear to reset.';
+  return 'Rename beside Final to file in Custom Recipes. Clear to reset.';
 }
 
 function nameHelpers(r) {

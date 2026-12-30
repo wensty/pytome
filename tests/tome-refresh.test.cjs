@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict');
 const test=require('node:test');
 const {execute,plan,simulate,prepare}=require('../tools/tome_refresh.cjs');
-const {sheetsClient,verifyTargets,homePrices,skirtColumns,rankingIds,saltSlots}=require('../tools/tome_sheets.cjs');
+const {sheetsClient,verifyTargets,homePrices,skirtColumns,rankingIds,saltSlots,tabNames}=require('../tools/tome_sheets.cjs');
 const {baseId}=require('../tools/tome_results.cjs');
 const {navigationLayout}=require('../tools/tome_navigation.cjs');
 const {anchor,lowlanderRuns}=require('../tools/tome_master.cjs');
@@ -10,6 +10,11 @@ const {organize,rebaseLinks,verifyLinks}=require('../tools/tome_organize.cjs');
 const v=x=>({formattedValue:String(x),userEnteredValue:typeof x==='number'?{numberValue:x}:{stringValue:x}});
 const schema={effects:Array.from({length:41},(_,i)=>'Effect '+i),
   herbs:Array.from({length:58},(_,i)=>'Herb '+i),legendary:[['VoidSalt-1',[[0,2],[1,3]]]]};
+
+test('library and editor titles keep their original sheet ID offsets',()=>{
+  assert.deepEqual(tabNames.slice(16),[null,'Single effect Recipes','Legendary Recipes','Custom Recipes',
+    'Submission','Submission · Effect Editor']);
+});
 
 function fixture(){
   const id='SUB-005',r=[v(id),v('Pending'),null,null,v('Water')];

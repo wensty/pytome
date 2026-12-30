@@ -34,7 +34,7 @@ function pyTomeCheckFields_(sheet) {
 function pyTomeTarget_(action) {
   const book = SpreadsheetApp.getActiveSpreadsheet();
   const submissions = book.getSheetByName('Submission');
-  const effects = book.getSheetByName('Custom Effects');
+  const effects = book.getSheetByName('Submission · Effect Editor');
   const target = action === 'effects' ? effects : submissions;
   const column = {new: 3, recipe: 3, effects: 2, ingredients: 21, salts: 79}[action];
   if (!submissions || !effects || !column) throw Error('Check the submission tabs.');

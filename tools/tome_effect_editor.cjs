@@ -2,8 +2,9 @@
 // Keep input rows in place by inserting the result rows from bottom to top.
 const editor = 722406341, submission = 722406340;
 const {tomeNameFormula_,tomeNameHint_,nameHelpers}=require('./tome_names.cjs');
-const editorHint='B · Quick pick     C · Find effect or withdraw\nRename beside Final for Other Recipes. Clear to reset.';
-const nameNote='Choose a starting point. Tiers entered above Final override it. Type a name beside Final to file in Other Recipes. Clear the name to use the automatic label again.';
+const {TOME_FX_NAME}=require('./tome_access.cjs');
+const editorHint='B · Quick pick     C · Find effect or withdraw\nRename beside Final for Custom Recipes. Clear to reset.';
+const nameNote='Choose a starting point. Tiers entered above Final override it. Type a name beside Final to file in Custom Recipes. Clear the name to use the automatic label again.';
 const ink='693D2C', dark='452519', wine='742E23', sand='D9BD94', pale='F7E7C5', paper='E0C59D', gold='F1CC83';
 const rgb=h=>Object.fromEntries(['red','green','blue'].map((key,i)=>[key,parseInt(h.slice(i*2,i*2+2),16)/255]));
 const grid=(sheetId,row,col,end=row,right=col)=>({sheetId,startRowIndex:row-1,endRowIndex:end,startColumnIndex:col-1,endColumnIndex:right});
@@ -72,7 +73,7 @@ function editorMigration({book,names,presets,choices,colors,rowCount,columnCount
   const req=[], g=(...args)=>grid(editor,...args);
   const add=(...ops)=>req.push(...ops);
   const url='https://docs.google.com/spreadsheets/d/'+book+'/edit#gid='+editor+'&range=';
-  const ce="'Custom Effects'!";
+  const ce="'"+TOME_FX_NAME+"'!";
   const ticketMatch='MATCH(A6,'+ce+'$A$6:$A$205,0)';
   for(let i=ruleCount-1;i>=0;i--) add({deleteConditionalFormatRule:{sheetId:editor,index:i}});
   add({appendDimension:{sheetId:editor,dimension:'COLUMNS',length:42}},

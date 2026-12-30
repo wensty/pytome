@@ -5,6 +5,7 @@ const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const {isDeepStrictEqual: same} = require('node:util');
 const {families,sheetId} = require('./tome_master.cjs');
+const {TOME_SUB_NAME,TOME_FX_NAME}=require('./tome_access.cjs');
 const {acceptedUpdate} = require('./tome_submissions.cjs');
 const {organize,rebaseLinks,verifyLinks}=require('./tome_organize.cjs');
 
@@ -123,7 +124,7 @@ function simulate(snapshot,tickets) {
   s.book='offline';
   const ids=new Set(tickets);
   if (!ids.size) throw Error('Select at least one test ticket');
-  s.pilotSheets=['Submission','Custom Effects'].map((name,i)=>({
+  s.pilotSheets=[TOME_SUB_NAME,TOME_FX_NAME].map((name,i)=>({
     properties:{sheetId:722406340+i},
     protectedRanges:[{description:'PyTome pilot · '+name,range:{sheetId:722406340+i},
       editors:{users:['fixture']},unprotectedRanges:[]}]

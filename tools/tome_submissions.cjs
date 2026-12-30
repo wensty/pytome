@@ -3,6 +3,7 @@ const {families, masterPlan, publishRows, methodCell, sheetId} = require('./tome
 
 const {tomeChallenges_}=require('./tome_challenges.cjs');
 const {customName}=require('./tome_names.cjs');
+const {TOME_SUB_NAME,TOME_FX_NAME}=require('./tome_access.cjs');
 const submissionId = 722406340;
 const literal = c => c?.userEnteredValue?.numberValue ?? c?.userEnteredValue?.stringValue ?? '';
 const sparse = xs => xs.flatMap((n,i) => n ? [[i,n]] : []);
@@ -40,7 +41,7 @@ function newEntryFormula(bookId) {
   const url='https://docs.google.com/spreadsheets/d/'+bookId+'/edit#gid='+submissionId+'&range=C';
   // A zero tier can suppress a preset and still display "Add effects".
   // Match raw inputs by ticket so a later contributor cannot inherit the edit.
-  const fx="'Custom Effects'!";
+  const fx="'"+TOME_FX_NAME+"'!";
   const counts=range=>'BYROW('+range+',LAMBDA(items,COUNTA(items)))';
   // A name alone can start a draft. Check the next row in the same pair.
   // An unused automatic name displays a dash, including after withdrawal.
@@ -60,8 +61,8 @@ function newEntryFormula(bookId) {
 function checkPilotApproval(sheets,ticket,source,effectRow,row,detail) {
   if (row[0]?.note !== 'PyTome · '+ticket+' · Accepted after locking both tabs.')
     throw Error(ticket+' · Select Reviewing and wait for the lock before accepting');
-  for (const [id,name,first,last] of [[submissionId,'Submission',source,source],
-    [722406341,'Custom Effects',effectRow,effectRow+1]]) {
+  for (const [id,name,first,last] of [[submissionId,TOME_SUB_NAME,source,source],
+    [722406341,TOME_FX_NAME,effectRow,effectRow+1]]) {
     const sheet = sheets?.find(s=>s.properties.sheetId===id);
     const gate = sheet?.protectedRanges?.find(p=>p.description==='PyTome pilot · '+name);
     if (!gate || gate.warningOnly || gate.range?.sheetId!==id || Object.keys(gate.range).length!==1 ||

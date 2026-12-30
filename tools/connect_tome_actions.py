@@ -83,7 +83,7 @@ def connect(args):
     response.raise_for_status()
     meta = response.json()
     tabs = {s["properties"]["sheetId"]: s["properties"]["title"] for s in meta["sheets"]}
-    if meta["spreadsheetId"] != book or tabs.get(722406340) != "Submission" or tabs.get(722406341) != "Custom Effects":
+    if meta["spreadsheetId"] != book or tabs.get(722406340) != "Submission" or tabs.get(722406341) != "Submission · Effect Editor":
         raise ValueError("Unexpected workbook layout")
     print("Owner and workbook verified. GitHub Actions will receive the file ID and OAuth credentials as secrets.")
     print("Anyone able to change trusted workflows could use these credentials. Protect main and repository write access.")

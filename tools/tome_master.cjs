@@ -1,6 +1,6 @@
 // Native Sheets plans for the master tables. The caller owns network access.
 const families=['Single','Legendary','Other'];
-const names=['Single Effects','Legendary','Other Recipes'];
+const names=['Single effect Recipes','Legendary Recipes','Custom Recipes'];
 const sheetId=f=>722406337+families.indexOf(f);
 const letters=n=>(n>26?letters(Math.floor((n-1)/26)):'')+String.fromCharCode(65+(n-1)%26);
 const anchor=(book,id,a='A1')=>'https://docs.google.com/spreadsheets/d/'+book+'/edit#gid='+id+'&range='+a;
@@ -81,7 +81,7 @@ function masterPlan(settings,entries,results,links,tab,methods={},otherNames=new
   span(1,36,83,'Back to recipe IDs',bar,open(id,'A4'));
   span(1,84,124,'Effect tiers   ·   Enter 1, 2 or 3 for each effect',bar);
   span(2,1,2,'Right-click a recipe ID to comment.',hint);
-  families.forEach((f,j)=>span(2,3+2*j,4+2*j,['Single','Legendary','Other'][j],fmt(j===k?sand:pale,wine,true,9),open(sheetId(f))));
+  families.forEach((f,j)=>span(2,3+2*j,4+2*j,['Single','Legendary','Custom'][j],fmt(j===k?sand:pale,wine,true,9),open(sheetId(f))));
   span(2,9,11,'Expand L–Q for more links.',hint);
   span(2,12,17,'Use a direct link to brewing instructions.',hint);
   span(2,18,20,'Use a filter view to explore recipes.',hint);
@@ -258,7 +258,7 @@ function attachDiscussionLinks(plans,entries,settings){
 
 function homeLinks(plans,settings){
   const p=plans[0],r=p.data.updateCells.rows[6],sheetIdHome=p.id;
-  const labels=['Master library','Single Effects','Legendary','Other Recipes'];
+  const labels=['Master library',...names];
   const updates=[];
   for(let j=0;j<4;j++){
     const g={sheetId:sheetIdHome,startRowIndex:6,endRowIndex:7,startColumnIndex:j*2,endColumnIndex:j*2+2};
@@ -273,4 +273,4 @@ function homeLinks(plans,settings){
   updates.push(h);p.setup.push(h);
   return updates;
 }
-module.exports={attachDiscussionLinks,homeLinks,ingredientTintRules,masterPlan,publishRows,methodCell,anchor,sheetId,families,lowlanderRuns};
+module.exports={attachDiscussionLinks,homeLinks,ingredientTintRules,masterPlan,publishRows,methodCell,anchor,sheetId,families,libraryTitles:names,lowlanderRuns};

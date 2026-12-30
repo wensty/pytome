@@ -1,13 +1,14 @@
 'use strict';
 // Narrow REST adapter for the two-tab English submission pilot. Never follow URLs from cells.
 const {letters,baseId,keyNames}=require('./tome_results.cjs');
-const {families}=require('./tome_master.cjs');
+const {families,libraryTitles}=require('./tome_master.cjs');
+const {TOME_SUB_NAME,TOME_FX_NAME}=require('./tome_access.cjs');
 const {tomeClock_}=require('./tome_clock.cjs');
 const {amountRule}=require('./tome_submissions.cjs');
 const tabNames=['Home','Dull Lowlander','Normal III','Salty Skirt','Salty X','Normal III · Gold',
   'Dull III · Ingredients','Dull III · Gold','Highlander III · Ingredients','Highlander III · Gold',
   ...['Normal','Dull','Highlander'].flatMap(m=>['Ingredients','Gold'].map(v=>'Machine · '+m+' · '+v)),
-  null,'Single Effects','Legendary','Other Recipes','Submission','Custom Effects'];
+  null,...libraryTitles,TOME_SUB_NAME,TOME_FX_NAME];
 // Offset 16 is retired. Never shift the stable tab IDs after it.
 const name=p=>tabNames[p];
 const ref=(p,range)=>"'"+name(p)+"'!"+range;

@@ -1,7 +1,7 @@
 // Shared by the private edit trigger and the owner refresh. Keep the checks
 // identical before either writer updates the two sets of editable ranges.
 const TOME_SUB = 722406340, TOME_FX = 722406341;
-const TOME_SUB_NAME = 'Submission', TOME_FX_NAME = 'Custom Effects';
+const TOME_SUB_NAME = 'Submission', TOME_FX_NAME = 'Submission · Effect Editor';
 
 // Only read the two known tabs. Failing any layout or owner check stops the run.
 function pilotTab_(book, id, name) {
@@ -107,5 +107,5 @@ function pilotAccess_({sub,fx,tickets}) {
   return requests;
 }
 
-module.exports={pilotModel_,pilotAccess_,pilotCell_};
+module.exports={pilotModel_,pilotAccess_,pilotCell_,TOME_SUB_NAME,TOME_FX_NAME};
 const {tomeNameHint_}=require('./tome_names.cjs');

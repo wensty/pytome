@@ -182,7 +182,7 @@ test('zero ingredients require Philosopher’s Salt even when other salts are pr
 });
 
 function protectedTabs() {
-  return ['Submission','Custom Effects'].map((name,i)=>{
+  return ['Submission','Submission · Effect Editor'].map((name,i)=>{
     const sheetId=722406340+i;
     return {properties:{sheetId},protectedRanges:[{description:'PyTome pilot · '+name,
       range:{sheetId},editors:{users:['owner']},unprotectedRanges:[]}]};
@@ -371,7 +371,7 @@ test('new entry reuses a cleared migrated ticket and skips closed or partial dra
   const formula=newEntryFormula('trial');
   assert.ok(formula.includes('^(Pending|Needs edits)?$'));
   assert.ok(formula.includes('BYROW(O6:CE105'));
-  assert.ok(formula.includes("BYROW('Custom Effects'!I6:AW205"));
+  assert.ok(formula.includes("BYROW('Submission · Effect Editor'!I6:AW205"));
   assert.ok(formula.includes('VLOOKUP(A6:A105'));
   const moves=[];
   const submission={getSheetId:()=>722406340,getRange:(r,c)=>({

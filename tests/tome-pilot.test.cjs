@@ -27,7 +27,7 @@ function fixture() {
       protectedRangeId:sheetId+10,range:{sheetId},description:'PyTome pilot · '+name,
       editors:{users:['owner']},requestingUserCanEdit:true,unprotectedRanges:[]}]};
   }
-  const sub=tab(subId,'Submission'), fx=tab(fxId,'Custom Effects');
+  const sub=tab(subId,'Submission'), fx=tab(fxId,'Submission · Effect Editor');
   const book={spreadsheetId:id,sheets:[fx,sub]};
   function set(sheet,row,col,value) {
     const line=sheet.data[0].rowData[row-1] ??= {values:[]};
@@ -59,7 +59,7 @@ function fixture() {
     Sheets:{Spreadsheets:{
       get(key,params) {
         assert.equal(key,id);
-        assert.ok(params.ranges.every(r=>/^'(Submission|Custom Effects)'!/.test(r)));
+        assert.ok(params.ranges.every(r=>/^'(Submission|Submission · Effect Editor)'!/.test(r)));
         return structuredClone(book);
       },
       batchUpdate({requests},key) {
