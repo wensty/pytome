@@ -135,7 +135,7 @@ function pilotReview_(model) {
   return requests;
 }
 
-// Only the map, ingredients and three estimated salts on the pasted row.
+// Import the map, ingredients and three estimated salts on the pasted row.
 // Neither Life nor Philosopher's Salt can be inferred from Plotter.
 function pilotImport_(model, row, url) {
   const {sub,fx,tickets} = model;
@@ -153,14 +153,63 @@ function pilotImport_(model, row, url) {
   const state = {url,base:current(5),
     amounts:Array.from({length:61},(_,i)=>current(21+i)),
     names:Array.from({length:63},(_,i)=>sub.display(3,21+i))};
-  const {writes} = pyTomePlotterPlan_(state,url,true);
+  const {writes,poured} = pyTomePlotterPlan_(state,url,true);
+  if (poured && current(17)==='' && !sub.cell(row,17).note) writes.push([17,'W']);
   return writes.map(([col,v])=>{
     const map = col===5 && ['Water','Oil','Wine'].includes(v);
     const quantity = col>=21 && col<=81 && Number.isSafeInteger(v) && v>0;
-    if (!(map || quantity) || !sub.intersects(row,col,col) || current(col)!=='')
+    const wet = col===17 && v==='W';
+    if (!(map || quantity || wet) || !sub.intersects(row,col,col) || current(col)!=='')
       throw Error('Unexpected Plotter target.');
-    return pilotCell_(row,col,'userEnteredValue',map ? {stringValue:v} : {numberValue:v});
+    return pilotCell_(row,col,'userEnteredValue',map||wet ? {stringValue:v} : {numberValue:v});
   });
+}
+
+// Store the local calendar day as an ordinary Sheets date. Never fill old
+// submissions during sync or assign a moving TODAY() value to an unused row.
+function pilotDay_(zone) {
+  const day=Utilities.formatDate(new Date(),zone,'yyyy-MM-dd');
+  return Date.parse(day+'T00:00:00Z')/86400000+25569;
+}
+
+function pilotDraft_(model,target,edit,day) {
+  const {sub,fx,tickets}=model;
+  const t=tickets.find(v=>v.id===target.id);
+  if (!t || t.r!==target.r || t.er!==target.er || !t.open || t.locked ||
+      !fx.intersects(t.er,2,2) || !sub.intersects(t.r,13,13)) return [];
+  const {col,effect,value,importUrl}=edit, r=t.r;
+  const tab=effect?fx:sub, row=effect?t.er:r;
+  if (!tab.intersects(row,col,col)) return [];
+  const changed=tab.cell(row,col).userEnteredValue||{};
+  if (changed.formulaValue || String(changed.stringValue??changed.numberValue??'')!==String(value??'')) return [];
+  const requests=importUrl?pilotImport_(model,r,importUrl):[];
+  const stamp=sub.cell(r,13);
+  if (value && !stamp.userEnteredValue && !stamp.effectiveValue && !stamp.note &&
+      Number.isSafeInteger(day)) requests.push(pilotCell_(r,13,'userEnteredValue',{numberValue:day}));
+  if (!importUrl && (effect || col<21)) return requests;
+  const items=Array.from({length:63},(_,i)=>{
+    const input=sub.cell(r,i+21).userEnteredValue;
+    if(!input) return 0;
+    return input.numberValue??(/^\d+$/.test(input.stringValue||'')?Number(input.stringValue):NaN);
+  });
+  for (const {updateCells:q} of requests) {
+    const i=q.range.startColumnIndex-20;
+    if (i>=0) items[i]=q.rows[0].values[0].userEnteredValue.numberValue;
+  }
+  if (!items.every(n=>Number.isSafeInteger(n)&&n>=0)) return requests;
+  const {type,salt}=tomeChallenges_(items);
+  for (const [c,code] of [[15,type],[19,salt]]) {
+    const cell=sub.cell(r,c), prior=cell.userEnteredValue?.stringValue;
+    // Only update an earlier suggestion while it still matches its marker.
+    const marker=v=>'Suggested from quantities · '+v;
+    if (!sub.intersects(r,c,c) || (cell.note && cell.note!==marker(prior)) ||
+        (cell.userEnteredValue && (!prior || cell.note!==marker(prior))) ||
+        (prior||'')===code) continue;
+    requests.push({updateCells:{range:{sheetId:TOME_SUB,startRowIndex:r-1,endRowIndex:r,
+      startColumnIndex:c-1,endColumnIndex:c},fields:'userEnteredValue,note',
+      rows:[{values:[code?{userEnteredValue:{stringValue:code},note:marker(code)}:{}]}]}});
+  }
+  return requests;
 }
 
 function pilotApply_(requests) {
@@ -225,19 +274,28 @@ function tomePilotEdit(e) {
   const tab=e.range.getSheet().getSheetId();
   if (tab===TOME_FX && col===3 && row>=6 && row<=204 && row%2===0 &&
       e.oldValue==='Withdraw draft' && e.value==='Confirm withdrawal') return pilotWithdrawEdit_(row);
-  if (tab!==TOME_SUB || row<6 || row>105) return;
-  if (col===2) return syncTomePilot();
-  if (col!==12 || e.oldValue || typeof e.value !== 'string' ||
-      !/^https?:\/\/(?:beta\.)?potionous\.app\/plotter\/?\?/i.test(e.value)) return;
+  const effect=tab===TOME_FX;
+  if (effect) {
+    if (row<6 || row>204 || row%2 || !(col===2 || (col>=9&&col<=49)) || !e.value) return;
+  } else {
+    if (tab!==TOME_SUB || row<6 || row>105) return;
+    if (col===2) return syncTomePilot();
+    if (![4,5,12].includes(col) && !(col>=21 && col<=83)) return;
+    if (col===12 && (e.oldValue || typeof e.value!=='string' ||
+        !/^https?:\/\/(?:beta\.)?potionous\.app\/plotter\/?\?/i.test(e.value))) return;
+  }
   pilotMutex_(()=>{
-    const before = pilotModel_(pilotRead_(row));
+    const first=pilotModel_(pilotRead_(effect?null:row));
+    const target=first.tickets.find(t=>effect?t.er===row:t.r===row);
+    if (!target || !target.open) return;
+    const day=pilotDay_(e.source.getSpreadsheetTimeZone());
+    const edit={col,effect,value:e.value,importUrl:!effect&&col===12?e.value:null};
+    const read=()=>pilotModel_(pilotRead_(target.r,effect?row:null));
     let plan;
-    try { plan = pilotImport_(before,row,e.value); }
+    try { plan=pilotDraft_(effect?read():first,target,edit,day); }
     catch (_) { console.log('Unrecognized route or occupied inputs. Use manual entry.'); return; }
     if (!plan.length) return;
-    const after = pilotModel_(pilotRead_(row));
-    if (before.tickets.find(t=>t.r===row).id !== after.tickets.find(t=>t.r===row)?.id ||
-        JSON.stringify(plan) !== JSON.stringify(pilotImport_(after,row,e.value))) return;
+    if (JSON.stringify(plan)!==JSON.stringify(pilotDraft_(read(),target,edit,day))) return;
     pilotApply_(plan);
   });
 }

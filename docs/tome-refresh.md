@@ -37,7 +37,11 @@ The browser returns to a temporary loopback port. The script requests read-only 
 
 The eight element columns on Home list seven ingredients each. Name rows run from 47 to 65 in steps of three, with prices immediately below. Universal names are in A69:B69 and their prices in A70:B70. The reader validates all 58 names against the library headers and requires positive numeric prices. The two preset columns are C13:C17 and E13:E17. The solver outputs in G:H are never used as presets.
 
-The rankings open current PT records directly. Library K contains the Plotter route and L–R hold optional brewing links. Salty Skirt uses the icon references in row 2 to identify ingredient columns against Normal III N4:BX4. Keep the linked icons intact when editing that table. A display icon needs no name note. Retain ticket lock notes, challenge keys, manual field observations, details of truncated lists and exceptional recipe requirements.
+The rankings open current PT records directly. Comment on the ID in A. B contains the label and I the base. J contains the primary Plotter route. K–Q hold up to seven additional URLs. Expand L–Q for the remaining six. Salty Skirt uses the icon references in row 2 to identify ingredient columns against Normal III N4:BX4. Keep the linked icons intact when editing that table.
+
+In Submission, paste one primary Plotter link in L. In D, enter extra Discord, Plotter or other instruction URLs on separate lines within the same cell. A duplicate approval fills unused link slots on the same PT record. Existing methods and flags are preserved. When there is no room the entire batch stops before writing. Consolidate the links before retrying. M records the submission date and stays with the ticket.
+
+After a structural change, run the workflow manually with **inspect** selected and **publish** cleared. It checks all three libraries even with an empty queue. Ordinary scheduled runs still use a single Sheets read when idle.
 
 ## Direct token mode
 

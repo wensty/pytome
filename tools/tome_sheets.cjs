@@ -126,7 +126,7 @@ function* masterBatches(sizes) {
   for(const [k,size] of sizes.entries()){
     for(let start=5;start<=size;){
       const count=Math.min(space,size-start+1);
-      batch.push({k,start,range:ref(17+k,'A'+start+':ED'+(start+count-1))});
+      batch.push({k,start,range:ref(17+k,'A'+start+':EC'+(start+count-1))});
       start+=count;
       space-=count;
       if(!space){yield batch;batch=[];space=limit;}
@@ -156,7 +156,7 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
       await sleep(Math.min(60,Math.max(2**attempt,retryAfter))*1000+Math.floor(Math.random()*1000));
     }
   };
-  async function get(ranges,fields='userEnteredValue,formattedValue,effectiveValue,hyperlink,note',security=false){
+  async function get(ranges,fields='userEnteredValue,formattedValue,effectiveValue,hyperlink,textFormatRuns,note',security=false){
     const query=new URLSearchParams({fields:'spreadsheetId,sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),'+
       (security?'protectedRanges,':'')+'data(startRow,startColumn,rowData(values('+fields+'))))'});
     for(const range of ranges)query.append('ranges',range);
@@ -188,7 +188,7 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
     const ssWidth=winnerSheets.find(s=>s.properties.sheetId===baseId+3).properties.gridProperties.columnCount;
     const metadata=await get([
       ref(0,'A13:H17'),ref(1,'A5:B87'),ref(1,'F3:BK3'),ref(3,'M2:'+letters(ssWidth)+'2'),
-      ref(21,'I3:AW3'),ref(2,'A5:A45'),ref(0,'A47:H70'),...families.map((_,i)=>ref(17+i,'A1:ED4'))
+      ref(21,'I3:AW3'),ref(2,'A5:A45'),ref(0,'A47:H70'),...families.map((_,i)=>ref(17+i,'A1:EC4'))
     ],'userEnteredValue,formattedValue');
     const at=(p,row,col)=>region(metadata,p,row,col);
     const home=at(0,13,1),axesRows=at(1,5,1),axesCols=at(1,3,6),ss=at(3,2,13);
@@ -197,14 +197,14 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
     const effects=names(order[0]);
     if(effects.length!==41||ranking.length!==41||ranking.some((r,i)=>r[0].formattedValue!==effects[i]))
       throw Error('Check effect order');
-    const entries=[],sizes=[],routes={},headers=[];
+    const entries=[],sizes=[],routes={},methodSlots={},headers=[];
     for (const k of families.keys()) {
       const p=k+17;
       const sh=metadata.find(s=>s.properties.sheetId===baseId+p);
       const rows=at(p,1,1),header=rows[3],size=sh.properties.gridProperties.rowCount;
-      headers.push(rows[2].slice(21,125).map(c=>c.formattedValue));
-      if(header[0]?.formattedValue!=='Recipe ID'||header[9]?.formattedValue!=='Base'||
-         header[126]?.formattedValue!=='Amount'||size<5||size>20000)throw Error('Check master header or capacity');
+      headers.push(rows[2].slice(20,124).map(c=>c.formattedValue));
+      if(header[0]?.formattedValue!=='Recipe ID'||header[8]?.formattedValue!=='Base'||header[9]?.formattedValue!=='Plotter'||header[10]?.formattedValue!=='Method'||
+         header[125]?.formattedValue!=='Amount'||size<5||size>20000)throw Error('Check master header or capacity');
       sizes.push(size);
     }
     for(const batch of masterBatches(sizes)){
@@ -215,19 +215,25 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
           const uid=value(r[0]);
           if(!uid){
             const generated=amountRule(baseId+p,start+j,start+j)[1].repeatCell.cell.userEnteredValue.formulaValue;
-            if(r.some((c,i)=>c.note || (value(c)!=null && !(i===126&&value(c)===generated))))
+            if(r.some((c,i)=>c.note || (value(c)!=null && !(i===125&&value(c)===generated))))
               throw Error('Unregistered master row in '+name(p));
             continue;
           }
-          const route=r.slice(10,18).find(c=>c?.hyperlink)?.hyperlink;
+          if(!/^PT-\d+$/.test(uid)||Object.hasOwn(methodSlots,uid))throw Error('Invalid or duplicate master ID');
+          // Null means occupied by a non-link, a note or a formula. Never overwrite it.
+          const slots=methodSlots[uid]=Array.from({length:8},(_,i)=>{
+            const c=r[9+i];
+            return c?.hyperlink || (c?.note || (c?.userEnteredValue&&value(c)!=='—')?null:'');
+          });
+          const route=slots.find(Boolean);
           if(route&&/^https?:\/\//i.test(route))routes[uid]=route;
-          entries.push([uid,k,start+j,value(r[2]),[],value(r[9]),numbers(r,84,125),
-            numbers(r,21,79),numbers(r,79,84),value(r[19]),value(r[18])]);
+          entries.push([uid,k,start+j,value(r[1]),[],value(r[8]),numbers(r,83,124),
+            numbers(r,20,78),numbers(r,78,83),value(r[18]),value(r[17])]);
         }
       }
     }
     const ingredientPrices=homePrices(priceData,headers[0].slice(0,58));
-    return {book,submissions,custom,pilotSheets,home,order:effects,entries,routes,sizes,headers,ingredientPrices,
+    return {book,submissions,custom,pilotSheets,home,order:effects,entries,routes,methodSlots,sizes,headers,ingredientPrices,
       axes:{rows:axesRows.map(names),cols:names(axesCols[0])},ss:skirtColumns(ss[0],headers[0]),incumbents,publishedSalts};
   }
   async function checkTargets(plan,after=false){

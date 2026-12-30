@@ -1,6 +1,7 @@
 // Prepare one Sheets batch from a fresh snapshot. This module has no credentials.
-const {families, masterPlan, publishRows, sheetId} = require('./tome_master.cjs');
+const {families, masterPlan, publishRows, methodCell, sheetId} = require('./tome_master.cjs');
 
+const {tomeChallenges_}=require('./tome_challenges.cjs');
 const submissionId = 722406340;
 const literal = c => c?.userEnteredValue?.numberValue ?? c?.userEnteredValue?.stringValue ?? '';
 const sparse = xs => xs.flatMap((n,i) => n ? [[i,n]] : []);
@@ -14,9 +15,9 @@ const cells = (id,r,c,last=c) => ({
 // Other salts don't change the classification. Empty tickets remain unmarked.
 function amountRule(sheetId,first,last) {
   const submission=sheetId===submissionId;
-  const column=submission?14:127, start=submission?'U':'V', end=submission?'BZ':'CA';
+  const column=submission?14:126, start='U', end='BZ';
   const inputs=start+first+':'+end+first;
-  const philo=(submission?'CE':'CF')+first;
+  const philo='CE'+first;
   const range={...cells(sheetId,first,column),endRowIndex:last};
   const zero='IF(COUNTIF('+philo+',">0")=1,"Z","")';
   const single='IF(MAX('+inputs+')=1,"B","L")';
@@ -68,11 +69,30 @@ function checkPilotApproval(sheets,ticket,source,effectRow,row,detail) {
     throw Error(ticket+' · Paste literal values or links in pilot inputs');
 }
 
+// A single primary URL in L keeps the Plotter import unambiguous. D accepts
+// additional URLs on separate lines or native rich-text links. Never fetch them.
+function instructionUrls(field) {
+  if(!field)return [];
+  const raw=literal(field),runs=field.textFormatRuns||[];
+  const parts=typeof raw==='string'?raw.split(/\r?\n/).map(s=>s.trim()).filter(Boolean):[];
+  const valid=s=>/^https?:\/\/[^\s/]+(?:[/?#][^\s]*)?$/i.test(s);
+  const embedded=runs.map(r=>r.format?.link?.uri).filter(Boolean);
+  let urls;
+  if(parts.length>1 && parts.every(valid))urls=parts;
+  else if(embedded.length)urls=embedded;
+  else if(field.hyperlink)urls=[field.hyperlink];
+  else urls=parts;
+  if((!urls.length && field.userEnteredValue && raw!=='') || urls.some(u=>!valid(u)) ||
+      (field.userEnteredValue?.formulaValue&&!field.hyperlink))throw Error('Invalid instruction URL');
+  return [...new Set(urls)];
+}
+
 // submissions, custom and home are arrays of CellData[] starting at A6, A6
 // and A13. The ledger uses the same sparse game IDs as master_catalog.identity.
 function acceptedUpdate({settings, results, entries, ledger, submissions, custom, home,
-                         ingredientPrices, masters, pilotSheets}) {
+                         ingredientPrices, masters, pilotSheets, methodSlots}) {
   const requests = [], added = [], receipts = [], links = {}, methods = {}, next = {...ledger};
+  const expectedLinks=new Map(), slotUpdates=new Map();
   const ids = new Set(), positions = new Set(), ends = {Single:4, Legendary:4, Other:4};
   let serial = 0;
   for (const {uid,tab,row} of Object.values(ledger)) {
@@ -183,14 +203,28 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
     const {uid,row:target} = destination;
     if (prior && (prior.tab!==tab || (ledger[key] && masters[tab].ids[target-1]!==uid)))
       fail('Master ID mismatch');
-    // Discord posts and Plotter maps are independent parts of the instructions.
-    // Prefer the actual hyperlink when a bound script shortens the displayed URL.
-    for (const [index,store] of [[3,methods],[11,links]]) {
-      const field = row[index];
-      const url = field?.hyperlink || literal(field);
-      if ((field?.userEnteredValue?.formulaValue && !field.hyperlink) ||
-          (url && !/^https?:\/\/[^\s/]+(?:[/?#][^\s]*)?$/i.test(url))) fail('Invalid instruction URL');
-      if (url) store[ticket] = url;
+    const plot=instructionUrls(row[11]), extra=instructionUrls(row[3]);
+    if(plot.length>1)fail('Keep one Plotter URL in L and put the others in Method');
+    const incoming=[...new Set([...plot,...extra])];
+    if(incoming.length){
+      const slots=slotUpdates.get(uid) || (ledger[key]?methodSlots?.[uid]?.slice():Array(8).fill(''));
+      if(!slots || slots.length!==8)fail('Read the existing method slots');
+      for(const url of incoming){
+        if(slots.includes(url))continue;
+        const primary=url===plot[0] || /^https?:\/\/(?:beta\.)?potionous\.app\/plotter\/?\?/i.test(url);
+        const index=primary&&slots[0]===''?0:slots.indexOf('',1);
+        if(index<0)fail('No free method slots. Keep the submission for review');
+        slots[index]=url;
+        if(ledger[key]){
+          // Add just this link to the existing recipe, preserving other routes, flags and comments.
+          requests.push({updateCells:{range:cells(sheetId(tab),target,10+index),
+            fields:'userEnteredValue,userEnteredFormat.textFormat',rows:[{values:[methodCell(url)]}]}});
+        }
+      }
+      slotUpdates.set(uid,slots);
+      expectedLinks.set(uid,slots.filter(Boolean));
+      if(plot.length)links[ticket]=plot[0];
+      if(extra.length)methods[ticket]=extra.length===1?extra[0]:extra;
     }
     if (!prior) {
       const master = masters[tab];
@@ -207,14 +241,19 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
     throw Error('Mismatched ticket sets');
   for (const tab of families) {
     if (ends[tab]===undefined || !added.some(e=>e[1]===tab)) continue;
-    const plan = masterPlan(settings,added,results,links,tab,methods), m = masters[tab];
+    const primary={},others={};
+    for(const [uid] of added){
+      const slots=slotUpdates.get(uid);
+      if(slots){primary[uid]=slots[0];others[uid]=slots.slice(1).filter(Boolean);}
+    }
+    const plan = masterPlan(settings,added,results,primary,tab,others), m = masters[tab];
     if (ends[tab]>m.rowCount) {
       requests.push({appendDimension:{sheetId:plan.id,dimension:'ROWS',length:ends[tab]-m.rowCount}});
       requests.push({updateDimensionProperties:{range:{sheetId:plan.id,dimension:'ROWS',
         startIndex:m.rowCount,endIndex:ends[tab]},properties:{pixelSize:40},fields:'pixelSize'}});
       for (const pasteType of ['PASTE_FORMAT','PASTE_DATA_VALIDATION'])
-        requests.push({copyPaste:{source:cells(plan.id,m.rowCount,1,134),pasteType,
-          destination:{...cells(plan.id,m.rowCount+1,1,134),endRowIndex:ends[tab]}}});
+        requests.push({copyPaste:{source:cells(plan.id,m.rowCount,1,133),pasteType,
+          destination:{...cells(plan.id,m.rowCount+1,1,133),endRowIndex:ends[tab]}}});
     }
     requests.push(...publishRows(plan,m.ids,{append:true}));
     requests.push(...amountRule(plan.id,added.find(e=>e[1]===tab)[2],ends[tab]));
@@ -222,7 +261,16 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
   for (const {ticket,source,target,tab,status} of receipts) {
     // The remaining six codes are explicitly supplied by contributors.
     if (status==='Filed') requests.push({copyPaste:{source:cells(submissionId,source,15,20),
-      destination:cells(sheetId(tab),target,128,133),pasteType:'PASTE_VALUES'}});
+      destination:cells(sheetId(tab),target,127,132),pasteType:'PASTE_VALUES'}});
+    if(status==='Filed'){
+      const inputs=submissions[source-6];
+      const {type,salt}=tomeChallenges_(Array.from({length:63},(_,i)=>Number(literal(inputs[20+i]))));
+      for(const [col,code] of [[15,type],[19,salt]]){
+        if(code&&literal(inputs[col-1])==='')requests.push({updateCells:{
+          range:cells(sheetId(tab),target,col+112),fields:'userEnteredValue',
+          rows:[{values:[{userEnteredValue:{stringValue:code}}]}]}});
+      }
+    }
     // Sheets API writes do not run the owner's edit trigger. Close the approval
     // receipt in the same batch, without touching any threaded comments.
     if (paired) requests.push({updateCells:{range:cells(submissionId,source,1),fields:'note',
@@ -230,7 +278,7 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
     requests.push({updateCells:{range:cells(submissionId,source,2),fields:'userEnteredValue',
       rows:[{values:[{userEnteredValue:{stringValue:status}}]}]}});
   }
-  return {requests,added,receipts,links,methods,ledger:next};
+  return {requests,added,receipts,links,methods,expectedLinks,ledger:next};
 }
 
 module.exports = {acceptedUpdate,amountRule,quickChoices,newEntryFormula};

@@ -46,7 +46,9 @@ function fixture() {
   const triggers=[], batches=[];
   let locked=false;
   const context={
-    Utilities:{base64DecodeWebSafe:s=>Buffer.from(s,'base64url'),
+    Utilities:{formatDate:(_,zone,pattern)=>{
+      assert.equal(zone,'America/Los_Angeles');assert.equal(pattern,'yyyy-MM-dd');return '2026-01-01';
+    },base64DecodeWebSafe:s=>Buffer.from(s,'base64url'),
       newBlob:b=>({getDataAsString:()=>Buffer.from(b).toString()})},
     LockService:{getScriptLock:()=>({tryLock:()=>{assert.equal(locked,false);return locked=true},
       releaseLock:()=>{locked=false}})},
@@ -93,7 +95,7 @@ function fixture() {
   vm.runInNewContext(source,context);
   const edit=(col,value,row=105)=>({range:{getSheet:()=>({getSheetId:()=>subId}),
     getColumn:()=>col,getRow:()=>row,getNumRows:()=>1,getNumColumns:()=>1},
-    source:{getId:()=>id},value});
+    source:{getId:()=>id,getSpreadsheetTimeZone:()=>'America/Los_Angeles'},value});
   const model=()=>context.pilotModel_(book);
   return {sub,fx,book,set,context,triggers,batches,edit,model};
 }
@@ -178,7 +180,10 @@ test('first paste fills herbs and estimated salts, ignoring stale inputs, wrong 
   c.tomePilotEdit(event);
   c.tomePilotEdit(event);
   assert.equal(batches.length,2);
-  assert.equal(batches[1].length,2);
+  assert.equal(batches[1].length,5);
+  assert.equal(model().sub.cell(105,13).userEnteredValue.numberValue,46023);
+  assert.equal(model().sub.display(105,15),'Ca');
+  assert.equal(model().sub.display(105,19),'R');
   assert.equal(model().sub.display(105,5),'Oil');
   assert.equal(model().sub.cell(105,21).userEnteredValue.numberValue,1);
   assert.equal(model().sub.cell(105,79).userEnteredValue.numberValue,100);
@@ -188,6 +193,53 @@ test('first paste fills herbs and estimated salts, ignoring stale inputs, wrong 
   set(sub,104,12,url);
   c.tomePilotEdit(edit(12,url,104));
   assert.deepEqual([79,80,81].map(col=>model().sub.cell(104,col).userEnteredValue.numberValue),[100,6,17]);
+});
+
+test('stamp only real edits, match effect rows by ID and respect manual challenge codes',()=>{
+  const {context:c,set,edit,sub,fx,model}=fixture();
+  c.installTomePilot();
+  const day=r=>model().sub.cell(r,13).userEnteredValue?.numberValue;
+  const pick=edit(2,'Light III',6);
+  pick.range.getSheet=()=>({getSheetId:()=>fxId});
+  set(fx,6,2,'Light III');
+  c.tomePilotEdit(pick);
+  assert.equal(day(105),46023);
+  assert.equal(day(6),undefined);
+  set(sub,105,13,{userEnteredValue:{numberValue:44000}});
+  const enter=(col,n)=>{
+    set(sub,105,col,{userEnteredValue:{numberValue:n}});
+    c.tomePilotEdit(edit(col,String(n)));
+  };
+  enter(27,2);
+  assert.equal(model().sub.display(105,15),'Cr');
+  assert.equal(model().sub.display(105,19),'Du');
+  enter(80,4);
+  assert.equal(model().sub.display(105,19),'L');
+  enter(81,2);
+  assert.equal(model().sub.display(105,19),'G');
+  set(sub,105,15,'A');
+  enter(21,1);
+  assert.equal(model().sub.display(105,15),'A');
+  assert.equal(day(105),44000);
+  assert.equal(day(104),undefined);
+});
+
+test('only an explicit pour on a matching Plotter route suggests wet base',()=>{
+  const {context:c,set,edit,sub,model}=fixture();
+  c.installTomePilot();
+  const paste=(row,steps)=>{
+    const data={...route,plotItems:route.plotItems.concat(steps)};
+    const link='https://potionous.app/plotter?data='+Buffer.concat([Buffer.from([1]),
+      deflateSync(JSON.stringify(data))]).toString('base64url');
+    set(sub,row,12,link);
+    c.tomePilotEdit(edit(12,link,row));
+    return model().sub.display(row,17);
+  };
+  assert.equal(paste(6,[{type:'pour-solvent'}]),'W');
+  assert.equal(paste(7,[]),'');
+  set(sub,8,17,'D');
+  assert.equal(paste(8,[{type:'pour-solvent'}]),'D');
+  assert.equal(paste(9,[{type:'pour-solvent'},{type:'set-position'}]),'');
 });
 
 test('only explicit confirmation clears the matching open inputs on both tabs',()=>{

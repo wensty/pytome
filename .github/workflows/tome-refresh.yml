@@ -9,6 +9,10 @@ on:
         description: File approved recipes and update the live rankings (owner only)
         type: boolean
         default: false
+      inspect:
+        description: Read and validate all libraries even with no approvals (dry run only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -55,6 +59,7 @@ jobs:
         env:
           TOME_REFRESH_MODE: ${{ vars.TOME_REFRESH_MODE }}
           TOME_PUBLISH: ${{ inputs.publish || false }}
+          TOME_INSPECT: ${{ inputs.inspect || false }}
           TOME_GOOGLE_CLIENT_ID: ${{ secrets.TOME_GOOGLE_CLIENT_ID }}
           TOME_GOOGLE_CLIENT_SECRET: ${{ secrets.TOME_GOOGLE_CLIENT_SECRET }}
           TOME_GOOGLE_REFRESH_TOKEN: ${{ secrets.TOME_GOOGLE_REFRESH_TOKEN }}

@@ -69,6 +69,54 @@ test('retain a method link and a script-labelled Plotter URL separately',()=>{
   assert.ok(cells.some(c=>c.userEnteredFormat?.textFormat?.link?.uri===method));
   assert.ok(cells.some(c=>c.userEnteredFormat?.textFormat?.link?.uri===url));
 });
+test('multiple routes and duplicate approvals share one ID and preserve every unique URL',()=>{
+  const data=snapshot(),main='https://potionous.app/plotter?data=a',
+    beta='https://beta.potionous.app/plotter?data=b',post='https://discord.com/channels/1/2/3';
+  data.submissions[0][11]=value(main);
+  data.submissions[0][3]=value([post,beta,post].join('\n'));
+  data.submissions[4][3]={...value('two links'),textFormatRuns:[
+    {format:{link:{uri:post}}},{startIndex:4,format:{link:{uri:'https://example.org/map'}}}]};
+  const out=acceptedUpdate(data);
+  assert.deepEqual(out.expectedLinks.get(out.receipts[0].uid),[main,post,beta,'https://example.org/map']);
+  const writes=out.requests.map(q=>q.updateCells).filter(q=>q?.start?.sheetId===722406337);
+  const at=i=>writes.find(q=>q.start.columnIndex===i).rows[0].values;
+  assert.equal(at(1)[7].userEnteredValue.stringValue,'Water');
+  assert.equal(at(17)[3].userEnteredValue.numberValue,1);
+  assert.equal(at(17)[66].userEnteredValue.numberValue,3);
+  assert.deepEqual(at(9).slice(0,4).map(c=>c.userEnteredFormat.textFormat.link.uri),
+    [main,post,beta,'https://example.org/map']);
+  data.submissions[0][3]=value(post+'\nnot a link');
+  assert.throws(()=>acceptedUpdate(data),/Invalid instruction/);
+});
+test('a duplicate appends only to empty slots, failing safely at capacity',()=>{
+  const data=snapshot(),post='https://example.org/new',old='https://example.org/old';
+  const row=data.submissions[0];
+  data.submissions=[row];row[3]=value(post);
+  data.ledger['0|0=3|0=1|0=5']={uid:'PT-00002',tab:'Single',row:5};
+  data.masters.Single.ids[4]='PT-00002';
+  data.methodSlots={'PT-00002':[old,null,'','','','','','']};
+  const out=acceptedUpdate(data);
+  assert.equal(out.receipts[0].status,'Duplicate');
+  assert.equal(out.added.length,0);
+  assert.equal(out.requests[0].updateCells.range.startColumnIndex,11);
+  assert.equal(out.requests[0].updateCells.rows[0].values[0].userEnteredFormat.textFormat.link.uri,post);
+  data.methodSlots['PT-00002'].fill(old);
+  assert.throws(()=>acceptedUpdate(data),/free method slots/);
+  row[3]=value(old);
+  assert.equal(acceptedUpdate(data).requests.length,1);
+});
+test('ingredient and salt codes respect cardinal precedence, zero ingredients and dual rotation',()=>{
+  const {tomeChallenges_}=require('../tools/tome_challenges.cjs');
+  const codes=(...ids)=>tomeChallenges_(Array.from({length:63},(_,i)=>ids.includes(i)?1:0));
+  assert.deepEqual(codes(),{type:'',salt:''});
+  assert.deepEqual(codes(62),{type:'',salt:'Sc'});
+  assert.deepEqual(codes(6,57,59,60),{type:'Cr',salt:'G'});
+  assert.deepEqual(codes(7,35),{type:'Ca',salt:'Du'});
+  assert.deepEqual(codes(0,6,58,59),{type:'M',salt:'R'});
+  assert.deepEqual(codes(5,56,60),{type:'F',salt:'So'});
+  assert.deepEqual(codes(1,3,58),{type:'H',salt:'De'});
+  assert.deepEqual(codes(1,5,61),{type:'O',salt:'I'});
+});
 test('optional M and manual tiers use the same preset and mixed input is rejected',()=>{
   const data=snapshot(), detail=data.custom.find(r=>r[0].formattedValue==='SUB-002');
   const before=acceptedUpdate(data);
@@ -104,15 +152,15 @@ test('derive Amount from ordinary ingredients and Philosopher’s Salt, keeping 
   assert.equal(amounts.length,3);
   for(const q of amounts) {
     const row=q.range.startRowIndex+1;
-    assert.equal(q.range.startColumnIndex,126);
-    assert.ok(q.cell.userEnteredValue.formulaValue.includes('=0,IF(COUNTIF(CF'+row+',">0")=1,"Z","")'));
-    assert.ok(q.cell.userEnteredValue.formulaValue.includes('MAX(V'+row+':CA'+row+')=1,"B","L"'));
-    assert.ok(q.cell.userEnteredValue.formulaValue.includes('MAX(V'+row+':CA'+row+')=1,"H","A"'));
+    assert.equal(q.range.startColumnIndex,125);
+    assert.ok(q.cell.userEnteredValue.formulaValue.includes('=0,IF(COUNTIF(CE'+row+',">0")=1,"Z","")'));
+    assert.ok(q.cell.userEnteredValue.formulaValue.includes('MAX(U'+row+':BZ'+row+')=1,"B","L"'));
+    assert.ok(q.cell.userEnteredValue.formulaValue.includes('MAX(U'+row+':BZ'+row+')=1,"H","A"'));
   }
   for(const q of plan.requests.filter(r=>r.copyPaste?.pasteType==='PASTE_VALUES')){
     assert.equal(q.copyPaste.source.startColumnIndex,14);
-    assert.equal(q.copyPaste.destination.startColumnIndex,127);
-    assert.equal(q.copyPaste.destination.endColumnIndex,133);
+    assert.equal(q.copyPaste.destination.startColumnIndex,126);
+    assert.equal(q.copyPaste.destination.endColumnIndex,132);
   }
 });
 

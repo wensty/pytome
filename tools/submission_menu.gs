@@ -318,7 +318,8 @@ function pyTomeCountPlotter_(route, names) {
     }
   }
   if (!amounts.some(Boolean)) throw Error('This route has no recorded ingredients or salts.');
-  return {base:route.base, amounts, adjusted};
+  return {base:route.base, amounts, adjusted,
+    poured:route.steps.some(step=>step.type==='pour-solvent')};
 }
 
 // A pasted URL can appear as a short rich-text title or a legacy HYPERLINK.
@@ -382,7 +383,7 @@ function pyTomePlotterPlan_(state, url, includeSalts = false) {
     preview.push('Salt quantities are estimates. Edit them under Salts after brewing.');
   if (route.adjusted) preview.push('Manual position or rotation changes found. Check the recorded totals.');
   preview.push('Enter effects separately. You can edit all imported values.');
-  return {writes, preview:preview.join('\n\n')};
+  return {writes, preview:preview.join('\n\n'),poured:route.poured&&!route.adjusted&&!retained.length};
 }
 
 // An explicit menu action can read a collapsed L column. Never import on open,

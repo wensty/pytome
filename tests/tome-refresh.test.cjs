@@ -156,6 +156,16 @@ test('an idle timer skips the expensive read, a stale input cancels the whole wr
   assert.equal(dry.receipts[0].ticket,'SUB-005');
   assert.equal(dry.receipts[0].uid,'PT-00010');
 });
+test('an explicit layout inspection reaches all libraries with an empty queue and cannot write',async()=>{
+  const a=fixture();a.submissions[1][1]=v('Filed');
+  const client={poll:async()=>false,read:async()=>a};
+  const inspect={...options,inspect:true};
+  const out=await execute(client,false,inspect);
+  assert.equal(out.library,1);
+  assert.equal(out.accepted,0);
+  assert.equal(out.applied,false);
+  await assert.rejects(execute(client,true,inspect),/read-only/);
+});
 test('a failed solver cannot produce a partial master update',async()=>{
   const a=fixture();a.submissions[1][20]=v(3);
   await assert.rejects(execute({read:async()=>a,write:()=>assert.fail('Unexpected write')},true,
@@ -199,7 +209,7 @@ test('bounded reads cover every master row once across tab boundaries',()=>{
     for(const batch of batches){
       let count=0;
       for(const {k,start,range} of batch){
-        const [,first,last]=/!A(\d+):ED(\d+)$/.exec(range);
+        const [,first,last]=/!A(\d+):EC(\d+)$/.exec(range);
         assert.equal(Number(first),start);
         assert.equal(start,next[k]);
         assert.ok(+last>=start&&+last<=sizes[k]);

@@ -55,7 +55,7 @@ const mock={
           snapshot.submissions[r-6][1]={...c,formattedValue:status};
         } else if(page>=17){
           assert.ok(page<=19);
-          if(r===1){assert.equal(k,10);continue;}
+          if(r===1){assert.equal(k,9);continue;}
           assert.ok(!snapshot.entries.some(e=>e[1]===page-17&&e[2]===r),'overwriting existing recipe');
           const key=[page-17,r].join(',');
           if(!rows.has(key))rows.set(key,[]);
@@ -75,7 +75,7 @@ const mock={
     for(const [key,r] of rows){
       const [tab,index]=key.split(',').map(Number);
       const pairs=(a,b)=>r.slice(a,b).flatMap((n,i)=>n?[[i,n]]:[]);
-      snapshot.entries.push([r[0],tab,index,r[2],[],r[9],pairs(84,125),pairs(21,79),pairs(79,84),r[19],r[18]]);
+      snapshot.entries.push([r[0],tab,index,r[1],[],r[8],pairs(83,124),pairs(20,78),pairs(78,83),r[18],r[17]]);
       if(snapshot.sizes)snapshot.sizes[tab]=Math.max(snapshot.sizes[tab],index);
     }
   }

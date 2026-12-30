@@ -60,11 +60,16 @@ def access_token(env, post):
 
 def run_job(env, get, post, launch=subprocess.run):
     apply = publish(env)
+    inspect = env.get("TOME_INSPECT") == "true"
+    if inspect and (apply or env["GITHUB_EVENT_NAME"] != "workflow_dispatch"):
+        raise PermissionError("Inspection requires a manual dry run")
     token = access_token(env, post)
     book = env["TOME_SHEET_ID"]
     verify_owner(book, token, get)
     child = {k: env[k] for k in ("PATH", "HOME", "LANG", "TMPDIR", "LD_LIBRARY_PATH") if k in env}
     child.update(PYTHON=sys.executable, TOME_ACCESS_TOKEN=token, TOME_SHEET_ID=book, TOME_ACTIONS="1")
+    if inspect:
+        child["TOME_INSPECT"] = "1"
     # Raw errors may contain private submission text. Only expose aggregate counts.
     result = launch(["node", str(ROOT / "tools" / "tome_refresh.cjs"), "--apply" if apply else "--dry-run"],
                     cwd=ROOT, env=child, capture_output=True, text=True, timeout=760, check=False)
@@ -87,6 +92,8 @@ def run_job(env, get, post, launch=subprocess.run):
             skirt, gold = map(int, summary["changedSlots"])
             message += (f" · Salty Skirt {skirt} slots, {int(summary['addedColumns'])} new columns"
                         f" · Salty X {gold} slots")
+    if inspect:
+        message += f" · Library checked {int(summary['library'])}"
     if "sheets" in summary:
         stats = summary["sheets"]
         message += (f" · Sheets reads {int(stats['reads'])} · writes {int(stats['writes'])}"

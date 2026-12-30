@@ -65,9 +65,9 @@ function prepare(snapshot,schema) {
     entries.push([uid,tab,row,code,[],b,tiers,herbs,grains,eq,gold]);
   }
   entries.sort((a,b)=>Number(a[0].slice(3))-Number(b[0].slice(3)));
-  const archive={settings,results:schema,entries,ledger,submissions,custom,home,ingredientPrices,masters,pilotSheets};
+  const archive={settings,results:schema,entries,ledger,submissions,custom,home,ingredientPrices,masters,pilotSheets,methodSlots:snapshot.methodSlots};
   const update=acceptedUpdate(archive);
-  for(const row of update.added) routes[row[0]]=update.links[row[4][0]]||update.methods[row[4][0]]||'';
+  for(const row of update.added) routes[row[0]]=update.expectedLinks.get(row[0])?.[0]||'';
   return {archive,update,routes,rates:home.map(r=>[literal(r[2]),literal(r[4])])};
 }
 
@@ -81,7 +81,7 @@ function plan(snapshot,{audit=false,schema=python(),compute=python}={}) {
   for (const [i,n] of summary.byLibrary.entries()) if(n) {
     const tab=families[i], size=archive.entries.filter(r=>r[1]===tab).length+n;
     requests.push({updateCells:{range:{sheetId:sheetId(tab),startRowIndex:0,endRowIndex:1,
-      startColumnIndex:9,endColumnIndex:10},fields:'userEnteredValue',
+      startColumnIndex:8,endColumnIndex:9},fields:'userEnteredValue',
       rows:[{values:[{userEnteredValue:{stringValue:size.toLocaleString('en-US')+' recipes'}}]}]}});
   }
   let calculation, delta;
@@ -100,7 +100,7 @@ function plan(snapshot,{audit=false,schema=python(),compute=python}={}) {
       yields:after.salts.map((s,i)=>s.yields.map((v,j)=>[before.salts[i].yields[j],v]))});
   }
   summary.requests=requests.length;
-  return {requests,receipts,added,summary,calculation,delta};
+  return {requests,receipts,added,summary,calculation,delta,expectedLinks:update.expectedLinks};
 }
 
 // This constructs a local copy of review receipts for testing. It has no Sheets client.
@@ -126,7 +126,9 @@ function simulate(snapshot,tickets) {
 }
 
 async function execute(client,apply,options) {
-  if(client.poll && !await client.poll())return {accepted:0,requests:0,applied:false,recalculated:false};
+  if(options?.inspect && apply)throw Error('Inspection is read-only');
+  if(!options?.inspect && client.poll && !await client.poll())
+    return {accepted:0,requests:0,applied:false,recalculated:false};
   const snapshot=await client.read();
   const result=plan(snapshot,options);
   const out={...result.summary,applied:false};
@@ -150,6 +152,9 @@ async function execute(client,apply,options) {
         !after.entries.some(e=>e[0]===r.uid && e[1]===families.indexOf(r.tab) && e[2]===r.target))
       throw Error('Check the committed batch before retrying');
   }
+  if(after.methodSlots)for(const [uid,urls] of result.expectedLinks){
+    if(urls.some(url=>!after.methodSlots[uid]?.includes(url)))throw Error('Check the published brewing links');
+  }
   await client.checkTargets(result,true);
   return {...out,applied:true};
 }
@@ -166,7 +171,8 @@ async function main(args) {
     throw Error('Use --snapshot FILE [SUB-001 ...], --dry-run or --apply');
   const {sheetsClient}=require('./tome_sheets.cjs');
   const client=sheetsClient(process.env.TOME_SHEET_ID,process.env.TOME_ACCESS_TOKEN);
-  const summary=await execute(client,args[0]==='--apply',{showReceipts:process.env.TOME_SHOW_RECEIPTS==='1'});
+  const summary=await execute(client,args[0]==='--apply',{
+    showReceipts:process.env.TOME_SHOW_RECEIPTS==='1',inspect:process.env.TOME_INSPECT==='1'});
   return {...summary,sheets:client.stats};
 }
 // Only report locations in the checked-in adapter. Error messages may contain
