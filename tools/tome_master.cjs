@@ -1,6 +1,8 @@
 // Native Sheets plans for the master tables. The caller owns network access.
 const families=['Single','Legendary','Other'];
 const names=['Single effect Recipes','Legendary Recipes','Custom Recipes'];
+// One-based library columns. K belongs to the recipe even when it has no links.
+const dateColumn=11, methodColumns=[10,12,13,14,15,16,17];
 const sheetId=f=>722406337+families.indexOf(f);
 const letters=n=>(n>26?letters(Math.floor((n-1)/26)):'')+String.fromCharCode(65+(n-1)%26);
 const anchor=(book,id,a='A1')=>'https://docs.google.com/spreadsheets/d/'+book+'/edit#gid='+id+'&range='+a;
@@ -74,25 +76,26 @@ function masterPlan(settings,entries,results,links,tab,methods={},otherNames=new
   span(1,1,1,'‹   Recipe index',bar,open(722406320,'A28'));
   span(1,2,2,'Master library',bar);
   span(1,3,8,names[k],fmt(ink,'F8E5BD',true,14));
-  span(1,9,11,records.length.toLocaleString('en-US')+' recipes',bar);
-  span(1,12,17,'Additional methods',bar);
+  span(1,9,12,records.length.toLocaleString('en-US')+' recipes',bar);
+  span(1,13,17,'Additional methods',bar);
   span(1,18,20,'Preset rates',bar,open(722406320,'A12'));
   span(1,21,35,'Ingredients per potion   ·   58 ingredients and 5 salts',bar);
   span(1,36,83,'Back to recipe IDs',bar,open(id,'A4'));
   span(1,84,124,'Effect tiers   ·   Enter 1, 2 or 3 for each effect',bar);
   span(2,1,2,'Right-click a recipe ID to comment.',hint);
   families.forEach((f,j)=>span(2,3+2*j,4+2*j,['Single','Legendary','Custom'][j],fmt(j===k?sand:pale,wine,true,9),open(sheetId(f))));
-  span(2,9,11,'Expand L–Q for more links.',hint);
-  span(2,12,17,'Use a direct link to brewing instructions.',hint);
+  span(2,9,12,'Date shows the earliest known record.\nExpand M–Q for more links.',hint);
+  span(2,13,17,'Each link describes a way to brew this recipe.',hint);
   span(2,18,20,'Use a filter view to explore recipes.',hint);
   span(2,21,36,'Expand row 3 for item names. Expand CF–DT for numeric effect tiers.',hint);
   span(2,37,83,'Salt quantities are in grains. Universal ingredients and salts use plain parchment.',hint);
   span(2,84,124,'A blank tier means the effect is absent.',hint);
   span(3,1,2,tab==='Other'?'Enter new combinations here. Leave the ID blank until registration.':'IDs stay in their original cells. Filter views preserve the shared order.',header);
-  span(3,3,8,'One icon per tier',header);span(3,9,11,'Brewing method',header);span(3,12,17,'Additional methods',header);span(3,18,20,'Per potion',header);
+  span(3,3,8,'One icon per tier',header);span(3,9,12,'Recipe details',header);span(3,13,17,'Additional methods',header);span(3,18,20,'Per potion',header);
   ['Recipe ID','Single'===tab?'Effect / tier':tab==='Legendary'?'Legendary slot':'Label'].forEach((s,i)=>span(4,i+1,i+1,s,header));
   span(4,3,8,'Effects   ·   One icon per tier',header);
-  ['Base','Plotter','Method','Method 2','Method 3','Method 4','Method 5','Method 6','Method 7','Gold','Ing. equiv.','Stress'].forEach((s,j)=>span(4,j+9,j+9,s,header));
+  ['Base','Plotter','Date','Method','Method 2','Method 3','Method 4','Method 5','Method 6','Gold','Ing. equiv.','Stress'].forEach((s,j)=>span(4,j+9,j+9,s,header));
+  head[3].values[dateColumn-1].note='Earliest known recipe date. New recipes use the date entered on Submission. Blank means unknown.';
   const icon=(a,color)=>cell({formulaValue:"='Normal III'!"+a},{backgroundColor:rgb(color)});
   const effColor=e=>colors[elements.indexOf(settings.elements[e])];
   const pic=e=>'$B$'+(5+settings.order.indexOf(results.effects[e]));
@@ -119,8 +122,8 @@ function masterPlan(settings,entries,results,links,tab,methods={},otherNames=new
     const keys=[uid,...refs],routes=keys.flatMap(k=>links[k]||[]),route=routes[0];
     row[9]=route?cell('Open',{textFormat:text(wine,true,10,route)}):cell('—');
     const urls=[...new Set([...keys.flatMap(k=>methods[k]||[]),...routes.slice(1)])].filter(u=>u!==route);
-    if(urls.length>7)throw Error('Too many brewing methods');
-    urls.forEach((url,j)=>{row[10+j]=methodCell(url)});
+    if(urls.length>=methodColumns.length)throw Error('Too many brewing methods');
+    urls.forEach((url,j)=>{row[methodColumns[j+1]-1]=methodCell(url)});
     row[17]=cell(cost);row[18]=cell(eq);row[19]=cell(Math.sqrt(h.reduce((n,[,a])=>n+a*a,0)));
     h.forEach(([i,v])=>row[20+i]=cell(v));s.forEach(([i,v])=>row[78+i]=cell(v));tiers.forEach(([i,t])=>row[83+i]=cell(t));
     data.push({r,uid,values:row});
@@ -133,6 +136,7 @@ function masterPlan(settings,entries,results,links,tab,methods={},otherNames=new
   apply(5,2,end,2,fmt(sand,ink,true));
   apply(5,3,end,8,{backgroundColor:rgb(paper)});
   apply(5,9,end,20,{backgroundColor:rgb(pale)});
+  apply(5,dateColumn,end,dateColumn,{numberFormat:{type:'DATE',pattern:'yyyy-mm-dd'},textFormat:text(ink)});
   apply(5,18,end,18,{numberFormat:numberFormat('#,##0.00')});
   apply(5,19,end,19,{numberFormat:numberFormat('0.00000')});
   apply(5,20,end,20,{numberFormat:numberFormat('0.00')});
@@ -140,7 +144,7 @@ function masterPlan(settings,entries,results,links,tab,methods={},otherNames=new
   for(let j=0;j<8;j++)apply(5,21+j*7,end,27+j*7,{backgroundColor:rgb(colors[j])});
   format.push(...ingredientTintRules(id,21,Array.from({length:56},(_,i)=>i),[[5,end]]));
   format.push({updateBorders:{range:grid(5,1,end,124),top:thin,bottom:thin,left:thin,right:thin,innerHorizontal:thin,innerVertical:thin}});
-  for(const c of [2,3,9,10,11,18,21,28,35,42,49,56,63,70,77,79,84]){
+  for(const c of [2,3,9,10,11,12,18,21,28,35,42,49,56,63,70,77,79,84]){
     format.push({updateBorders:{range:grid(4,c,end,c),left:border('926A46')}});
   }
   for(const [j,d] of data.entries()){
@@ -150,7 +154,8 @@ function masterPlan(settings,entries,results,links,tab,methods={},otherNames=new
   format.push({updateBorders:{range:grid(4,1,4,124),bottom:border(ink,'SOLID_MEDIUM')}});
   dim('ROWS',1,end,40);dim('ROWS',1,1,46);dim('ROWS',2,2,56);dim('ROWS',3,3,164);
   for(const [a,b,w] of [[1,1,120],[2,2,165],[3,8,40],[9,9,82],[10,10,78],[11,17,88],[18,19,99],[20,20,72],[21,78,40],[79,83,65],[84,124,40]])dim('COLUMNS',a,b,w);
-  group('ROWS',3,3);group('COLUMNS',12,17);group('COLUMNS',84,124);
+  dim('COLUMNS',dateColumn,dateColumn,108);
+  group('ROWS',3,3);group('COLUMNS',13,17);group('COLUMNS',84,124);
   format.push({setDataValidation:{range:grid(5,84,end,124),rule:{condition:{type:'ONE_OF_LIST',values:['1','2','3'].map(userEnteredValue=>({userEnteredValue}))},strict:true,showCustomUi:false}}});
   if(k===2)format.push({setDataValidation:{range:grid(5,9,end,9),rule:{condition:{type:'ONE_OF_LIST',values:['Water','Oil','Wine','Unknown'].map(userEnteredValue=>({userEnteredValue}))},strict:true,showCustomUi:true}}});
   if(data.length)groups.push({addFilterView:{filter:{title:'Explore '+names[k],range:grid(4,1,end,124)}}});
@@ -176,7 +181,9 @@ function publishRows(plan,current,{initialize=false,append=false}={}){
     }
     const batch=(left,right)=>block.map(v=>({values:v.values.slice(left,right)}));
     write(start,1,batch(1,9),'userEnteredValue,userEnteredFormat.backgroundColor,userEnteredFormat.textFormat,note');
-    write(start,9,batch(9,17),'userEnteredValue,userEnteredFormat.textFormat,note');
+    // Do not clear the recipe date or its notes when rebuilding the links.
+    for(const [left,right] of [[9,10],[11,17]])
+      write(start,left,batch(left,right),'userEnteredValue,userEnteredFormat.textFormat,note');
     write(start,17,batch(17,124),'userEnteredValue');
     a=b;
   }
@@ -273,4 +280,4 @@ function homeLinks(plans,settings){
   updates.push(h);p.setup.push(h);
   return updates;
 }
-module.exports={attachDiscussionLinks,homeLinks,ingredientTintRules,masterPlan,publishRows,methodCell,anchor,sheetId,families,libraryTitles:names,lowlanderRuns};
+module.exports={attachDiscussionLinks,homeLinks,ingredientTintRules,masterPlan,publishRows,methodCell,methodColumns,dateColumn,anchor,sheetId,families,libraryTitles:names,lowlanderRuns};

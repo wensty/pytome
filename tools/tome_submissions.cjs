@@ -1,5 +1,5 @@
 // Prepare one Sheets batch from a fresh snapshot. This module has no credentials.
-const {families, masterPlan, publishRows, methodCell, sheetId} = require('./tome_master.cjs');
+const {families, masterPlan, publishRows, methodCell, methodColumns, dateColumn, sheetId} = require('./tome_master.cjs');
 
 const {tomeChallenges_}=require('./tome_challenges.cjs');
 const {customName}=require('./tome_names.cjs');
@@ -93,12 +93,27 @@ function instructionUrls(field) {
   return [...new Set(urls)];
 }
 
+// Preserve the local calendar day, independent of the runner's timezone and
+// the UTC review clock. Never guess the order of a typed day and month.
+function recipeDay(value,fail) {
+  if(!value || value.stringValue==='')return null;
+  const day=value.numberValue, s=value.stringValue;
+  if(Number.isInteger(day)&&day>0&&day<=2958465)return day;
+  if(typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)){
+    const ms=Date.parse(s+'T00:00:00Z');
+    if(Number.isFinite(ms)&&ms>=Date.UTC(1900,0,1)&&new Date(ms).toISOString().slice(0,10)===s)
+      return ms/86400000+25569;
+  }
+  fail('Check the recipe date. Use a date or YYYY-MM-DD');
+}
+
 // submissions, custom and home are arrays of CellData[] starting at A6, A6
 // and A13. The ledger uses the same sparse game IDs as master_catalog.identity.
 function acceptedUpdate({settings, results, entries, ledger, submissions, custom, home,
-                         ingredientPrices, masters, pilotSheets, methodSlots}) {
+                         ingredientPrices, masters, pilotSheets, methodSlots, recipeDates={}}) {
   const requests = [], added = [], receipts = [], links = {}, methods = {}, next = {...ledger};
   const expectedLinks=new Map(), slotUpdates=new Map(), otherNames=new Map();
+  const expectedDates=new Map();
   const ids = new Set(), positions = new Set(), ends = {Single:4, Legendary:4, Other:4};
   let serial = 0;
   for (const {uid,tab,row} of Object.values(ledger)) {
@@ -215,12 +230,17 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
     const {uid,row:target} = destination;
     if (prior && ((tab!=='Other' && tab!==family) || (ledger[key] && masters[tab].ids[target-1]!==uid)))
       fail('Master ID mismatch');
+    const day=recipeDay(row[12]?.userEnteredValue,fail);
+    if(day!==null){
+      const previous=expectedDates.get(uid)??recipeDay(recipeDates[uid],fail);
+      if(previous===null||day<previous)expectedDates.set(uid,day);
+    }
     const plot=instructionUrls(row[11]), extra=instructionUrls(row[3]);
     if(plot.length>1)fail('Keep one Plotter URL in L and put the others in Method');
     const incoming=[...new Set([...plot,...extra])];
     if(incoming.length){
-      const slots=slotUpdates.get(uid) || (ledger[key]?methodSlots?.[uid]?.slice():Array(8).fill(''));
-      if(!slots || slots.length!==8)fail('Read the existing method slots');
+      const slots=slotUpdates.get(uid) || (ledger[key]?methodSlots?.[uid]?.slice():Array(methodColumns.length).fill(''));
+      if(!slots || slots.length!==methodColumns.length)fail('Read the existing method slots');
       for(const url of incoming){
         if(slots.includes(url))continue;
         const primary=url===plot[0] || /^https?:\/\/(?:beta\.)?potionous\.app\/plotter\/?\?/i.test(url);
@@ -229,7 +249,7 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
         slots[index]=url;
         if(ledger[key]){
           // Add just this link to the existing recipe, preserving other routes, flags and comments.
-          requests.push({updateCells:{range:cells(sheetId(tab),target,10+index),
+          requests.push({updateCells:{range:cells(sheetId(tab),target,methodColumns[index]),
             fields:'userEnteredValue,userEnteredFormat.textFormat',rows:[{values:[methodCell(url)]}]}});
         }
       }
@@ -272,6 +292,12 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
     requests.push(...publishRows(plan,m.ids,{append:true}));
     requests.push(...amountRule(plan.id,added.find(e=>e[1]===tab)[2],ends[tab]));
   }
+  // Append rows first. One date write per PT ID, before the library is sorted.
+  for(const [uid,day] of expectedDates){
+    const {tab,target}=receipts.find(r=>r.uid===uid);
+    requests.push({updateCells:{range:cells(sheetId(tab),target,dateColumn),fields:'userEnteredValue',
+      rows:[{values:[{userEnteredValue:{numberValue:day}}]}]}});
+  }
   for (const {ticket,source,target,tab,status} of receipts) {
     // The remaining six codes are explicitly supplied by contributors.
     if (status==='Filed') requests.push({copyPaste:{source:cells(submissionId,source,15,20),
@@ -292,7 +318,7 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
     requests.push({updateCells:{range:cells(submissionId,source,2),fields:'userEnteredValue',
       rows:[{values:[{userEnteredValue:{stringValue:status}}]}]}});
   }
-  return {requests,added,receipts,links,methods,expectedLinks,otherNames,ledger:next};
+  return {requests,added,receipts,links,methods,expectedLinks,expectedDates,otherNames,ledger:next};
 }
 
 module.exports = {acceptedUpdate,amountRule,quickChoices,newEntryFormula};

@@ -1,7 +1,7 @@
 'use strict';
 // Narrow REST adapter for the two-tab English submission pilot. Never follow URLs from cells.
 const {letters,baseId,keyNames}=require('./tome_results.cjs');
-const {families,libraryTitles}=require('./tome_master.cjs');
+const {families,libraryTitles,methodColumns,dateColumn}=require('./tome_master.cjs');
 const {TOME_SUB_NAME,TOME_FX_NAME}=require('./tome_access.cjs');
 const {tomeClock_}=require('./tome_clock.cjs');
 const {amountRule}=require('./tome_submissions.cjs');
@@ -177,7 +177,7 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
     function table(p){
       const sheet=pair.find(s=>s.properties.sheetId===baseId+p);
       const [header,...data]=lines(sheet.data[0]);
-      const labels=p===20?{1:'Ticket',2:'Review',4:'Method',5:'Map',12:'Plotter URL',14:'Amount',21:'01',83:'Philo'}:
+      const labels=p===20?{1:'Ticket',2:'Review',4:'Method',5:'Map',12:'Plotter URL',13:'Date',14:'Amount',21:'01',83:'Philo'}:
         {2:'Quick pick',3:'Find effect',9:'01',49:'41'};
       for(const [k,label] of Object.entries(labels))
         if(header[k-1]?.formattedValue!==label)throw Error('Check submission layout');
@@ -199,13 +199,14 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
     const effects=names(order[0]);
     if(effects.length!==41||ranking.length!==41||ranking.some((r,i)=>r[0].formattedValue!==effects[i]))
       throw Error('Check effect order');
-    const entries=[],sizes=[],routes={},methodSlots={},headers=[];
+    const entries=[],sizes=[],routes={},methodSlots={},recipeDates={},headers=[];
     for (const k of families.keys()) {
       const p=k+17;
       const sh=metadata.find(s=>s.properties.sheetId===baseId+p);
       const rows=at(p,1,1),header=rows[3],size=sh.properties.gridProperties.rowCount;
       headers.push(rows[2].slice(20,124).map(c=>c.formattedValue));
-      if(header[0]?.formattedValue!=='Recipe ID'||header[8]?.formattedValue!=='Base'||header[9]?.formattedValue!=='Plotter'||header[10]?.formattedValue!=='Method'||
+      if(header[0]?.formattedValue!=='Recipe ID'||header[8]?.formattedValue!=='Base'||header[9]?.formattedValue!=='Plotter'||
+         header[dateColumn-1]?.formattedValue!=='Date'||header[11]?.formattedValue!=='Method'||header[16]?.formattedValue!=='Method 6'||
          header[125]?.formattedValue!=='Amount'||size<5||size>20000)throw Error('Check master header or capacity');
       sizes.push(size);
     }
@@ -223,8 +224,10 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
           }
           if(!/^PT-\d+$/.test(uid)||Object.hasOwn(methodSlots,uid))throw Error('Invalid or duplicate master ID');
           // Null means occupied by a non-link, a note or a formula. Never overwrite it.
-          const slots=methodSlots[uid]=Array.from({length:8},(_,i)=>{
-            const c=r[9+i];
+          const date=r[dateColumn-1];
+          if(date?.userEnteredValue)recipeDates[uid]=date.userEnteredValue;
+          const slots=methodSlots[uid]=methodColumns.map(col=>{
+            const c=r[col-1];
             return c?.hyperlink || (c?.note || (c?.userEnteredValue&&value(c)!=='—')?null:'');
           });
           const route=slots.find(Boolean);
@@ -235,7 +238,7 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
       }
     }
     const ingredientPrices=homePrices(priceData,headers[0].slice(0,58));
-    return {book,submissions,custom,pilotSheets,home,order:effects,entries,routes,methodSlots,sizes,headers,ingredientPrices,
+    return {book,submissions,custom,pilotSheets,home,order:effects,entries,routes,methodSlots,recipeDates,sizes,headers,ingredientPrices,
       axes:{rows:axesRows.map(names),cols:names(axesCols[0])},ss:skirtColumns(ss[0],headers[0]),incumbents,publishedSalts};
   }
   async function checkTargets(plan,after=false){

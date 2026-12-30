@@ -84,7 +84,8 @@ test('multiple routes and duplicate approvals share one ID and preserve every un
   assert.equal(at(1)[7].userEnteredValue.stringValue,'Water');
   assert.equal(at(17)[3].userEnteredValue.numberValue,1);
   assert.equal(at(17)[66].userEnteredValue.numberValue,3);
-  assert.deepEqual(at(9).slice(0,4).map(c=>c.userEnteredFormat.textFormat.link.uri),
+  assert.equal(at(9).length,1);
+  assert.deepEqual([...at(9),...at(11).slice(0,3)].map(c=>c.userEnteredFormat.textFormat.link.uri),
     [main,post,beta,'https://example.org/map']);
   data.submissions[0][3]=value(post+'\nnot a link');
   assert.throws(()=>acceptedUpdate(data),/Invalid instruction/);
@@ -95,16 +96,52 @@ test('a duplicate appends only to empty slots, failing safely at capacity',()=>{
   data.submissions=[row];row[3]=value(post);
   data.ledger['0|0=3|0=1|0=5']={uid:'PT-00002',tab:'Single',row:5};
   data.masters.Single.ids[4]='PT-00002';
-  data.methodSlots={'PT-00002':[old,null,'','','','','','']};
+  data.methodSlots={'PT-00002':[old,null,'','','','','']};
   const out=acceptedUpdate(data);
   assert.equal(out.receipts[0].status,'Duplicate');
   assert.equal(out.added.length,0);
-  assert.equal(out.requests[0].updateCells.range.startColumnIndex,11);
+  assert.equal(out.requests[0].updateCells.range.startColumnIndex,12);
   assert.equal(out.requests[0].updateCells.rows[0].values[0].userEnteredFormat.textFormat.link.uri,post);
   data.methodSlots['PT-00002'].fill(old);
   assert.throws(()=>acceptedUpdate(data),/free method slots/);
   row[3]=value(old);
   assert.equal(acceptedUpdate(data).requests.length,1);
+});
+test('a recipe date survives filing with no URL, one route or extra links',()=>{
+  const data=snapshot();
+  data.submissions[0][12]=value(46000);
+  data.submissions[4][12]=value(44952); // same recipe, earlier day
+  data.submissions[1][12]=value('2023-01-26');
+  data.submissions[1][11]=value('https://potionous.app/plotter?data=example');
+  data.submissions[2][12]=value(46100);
+  data.submissions[2][3]=value('https://discord.com/channels/1/2/3');
+  const out=acceptedUpdate(data);
+  const writes=out.requests.map(q=>q.updateCells).filter(q=>q?.range?.startColumnIndex===10);
+  assert.equal(writes.length,3);
+  assert.deepEqual(writes.map(q=>q.rows[0].values[0].userEnteredValue.numberValue),[44952,44952,46100]);
+  assert.ok(writes.every(q=>q.fields==='userEnteredValue'&&q.range.endColumnIndex===11));
+  assert.equal(out.expectedDates.get(out.receipts[0].uid),44952);
+  data.submissions[0][12]=value('2026-02-29');
+  assert.throws(()=>acceptedUpdate(data),/recipe date/);
+  data.submissions[0][12]=value('01/02/2026');
+  assert.throws(()=>acceptedUpdate(data),/recipe date/);
+});
+test('later duplicates never move the recorded day forward or consume a method slot',()=>{
+  const data=snapshot(),row=data.submissions[0],uid='PT-00002';
+  data.submissions=[row];
+  data.ledger['0|0=3|0=1|0=5']={uid,tab:'Single',row:5};
+  data.masters.Single.ids[4]=uid;
+  data.recipeDates={[uid]:{numberValue:45000}};
+  assert.equal(acceptedUpdate(data).expectedDates.size,0);
+  row[12]=value(45001);
+  assert.equal(acceptedUpdate(data).expectedDates.size,0);
+  row[12]=value(44999);
+  assert.equal(acceptedUpdate(data).expectedDates.get(uid),44999);
+  delete data.recipeDates[uid];
+  assert.equal(acceptedUpdate(data).expectedDates.get(uid),44999);
+  data.methodSlots={[uid]:Array(7).fill('')};
+  row[3]=value('https://example.org/source');
+  assert.equal(acceptedUpdate(data).requests[0].updateCells.range.startColumnIndex,11);
 });
 test('ingredient and salt codes respect cardinal precedence, zero ingredients and dual rotation',()=>{
   const {tomeChallenges_}=require('../tools/tome_challenges.cjs');

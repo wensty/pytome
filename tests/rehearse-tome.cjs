@@ -5,6 +5,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {simulate,execute,python}=require('../tools/tome_refresh.cjs');
 const {verifyTargets}=require('../tools/tome_sheets.cjs');
+const {methodColumns,dateColumn}=require('../tools/tome_master.cjs');
 const read=path=>JSON.parse(fs.readFileSync(path,'utf8'));
 const raw=read(process.argv[2]);
 const schema=python();
@@ -59,11 +60,17 @@ const mock={
           if(r===1){assert.equal(k,9);continue;}
           const key=[page-17,r].join(',');
           const old=snapshot.entries.find(e=>e[1]===page-17&&e[2]===r);
-          if(k>=10&&k<=17&&snapshot.methodSlots){
+          if(k===dateColumn){
             const uid=old?.[0]??rows.get(key)?.[0];
-            const slots=snapshot.methodSlots[uid]??=Array(8).fill('');
-            if(old)assert.equal(slots[k-10],'');
-            slots[k-10]=c.userEnteredFormat?.textFormat?.link?.uri||'';
+            (snapshot.recipeDates??={})[uid]=c.userEnteredValue;
+            continue;
+          }
+          const slot=methodColumns.indexOf(k);
+          if(slot!==-1&&snapshot.methodSlots){
+            const uid=old?.[0]??rows.get(key)?.[0];
+            const slots=snapshot.methodSlots[uid]??=Array(methodColumns.length).fill('');
+            if(old)assert.equal(slots[slot],'');
+            slots[slot]=c.userEnteredFormat?.textFormat?.link?.uri||'';
             if(old)continue;
           }
           assert.ok(!old,'overwriting existing recipe');
