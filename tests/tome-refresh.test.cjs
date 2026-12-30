@@ -48,7 +48,9 @@ test('an indexed duplicate adds a guest-readable link and is idempotent on re-re
   assert.equal(link.url,anchor(snap.book,indexId,'A5'));
   assert.equal(link.label,'Plotter ×2');
   snap.methodSlots[uid][0]=link.url;
-  const sheet={properties:{gridProperties:{rowCount:5,columnCount:7}},protectedRanges:[{range:{sheetId:indexId}}]};
+  assert.equal(index.range.endColumnIndex,6);
+  assert.equal(cells.length,6);
+  const sheet={properties:{gridProperties:{rowCount:5,columnCount:6}},protectedRanges:[{range:{sheetId:indexId}}]};
   const lines=[[],[],[],headings.map(v),cells];
   snap.sourceIndex=readIndex(sheet,lines,snap.methodSlots,snap.jumps,snap.book);
   assert.deepEqual(snap.sourceIndex.rows,p.expectedIndex);

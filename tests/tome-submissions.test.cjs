@@ -122,13 +122,13 @@ test('J and L stay reserved even when extra routes arrive before any media',()=>
   assert.deepEqual(sourceSlots([a,b]),[a,'',b,'','','','']);
   const slots=sourceSlots([a,b,media,a,post]);
   assert.deepEqual(slots,[a,media,b,post,'','','']);
-  assert.deepEqual(sourceLabels(slots).slice(0,4),['Plotter 1/2\nPour 2','Bilibili 1/2','Plotter 2/2\nPour 3','Discord 2/2']);
+  assert.deepEqual(sourceLabels(slots).slice(0,4),['Plotter 1/2','Bilibili 1/2','Plotter 2/2','Discord 2/2']);
   const data=snapshot();
   data.submissions[0][3]=value(a+'\n'+b);
   const out=acceptedUpdate(data);
   const writes=out.requests.map(q=>q.updateCells).filter(q=>q?.start?.sheetId===722406337);
   const at=i=>writes.find(q=>q.start.columnIndex===i).rows[0].values;
-  assert.equal(at(9)[0].userEnteredValue.stringValue,'Plotter 1/2\nPour 2');
+  assert.equal(at(9)[0].userEnteredValue.stringValue,'Plotter 1/2');
   assert.ok(!at(11)[0].userEnteredValue);
   assert.equal(at(11)[1].userEnteredFormat.textFormat.link.uri,b);
   assert.throws(()=>sourceSlots([1,2,3,4,5,6,7].map(route)),/free method slots/);
