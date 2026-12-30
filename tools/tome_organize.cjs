@@ -5,6 +5,8 @@ const {isDeepStrictEqual:same}=require('node:util');
 const {anchor,sheetId}=require('./tome_master.cjs');
 const {baseId}=require('./tome_results.cjs');
 
+const {physicalKey}=require('./tome_methods.cjs');
+
 function compare(a,b){
   for(let i=0;i<a.length;i++)if(a[i]!==b[i])return a[i]-b[i];
   return 0;
@@ -16,6 +18,13 @@ function organize(entries,effects,order,tabs,lastColumn=124){
     if(!tabs.has(tab))continue;
     const original=entries.filter(e=>e[1]===tab).sort((a,b)=>a[2]-b[2]);
     const id=sheetId(tab),slots=new Map(),rows=[];
+    // Keep sibling techniques adjacent, even when a different recipe
+    // happens to tie both cost metrics and has an intervening ID.
+    const firstId=new Map();
+    for(const e of original){
+      const signature=physicalKey(e);
+      firstId.set(signature,Math.min(firstId.get(signature)??Infinity,Number(e[0].slice(3))));
+    }
     for(const [i,e] of original.entries()){
       const [uid,,row,code,,base,tiers,,,eq,gold]=e;
       if(row!==5+i || !Number.isFinite(eq)||!Number.isFinite(gold))
@@ -26,7 +35,7 @@ function organize(entries,effects,order,tabs,lastColumn=124){
       if(!single&&!slots.has(code))slots.set(code,slots.size);
       const group=single?order.indexOf(effects[tiers[0][0]]):slots.get(code);
       if(single?(tiers.length!==1||group<0):!code)throw Error('Unexpected library family');
-      const key=[group,single?-tiers[0][1]:0,base,Number(e[8].length>0),eq,gold,Number(uid.slice(3))];
+      const key=[group,single?-tiers[0][1]:0,base,Number(e[8].length>0),eq,gold,firstId.get(physicalKey(e)),Number(uid.slice(3))];
       // Insert into the already ordered prefix. The next unread original row
       // is still in its initial position even after previous insertions.
       let at=i;

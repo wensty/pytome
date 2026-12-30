@@ -464,3 +464,45 @@ test('transient read failures back off, with no replay of writes or denied reads
   await assert.rejects(limited.poll(),/429/);
   assert.deepEqual(limited.stats,{reads:7,writes:0,retries:6});
 });
+
+test('distinct brewing actions receive distinct adjacent IDs with one solver input',()=>{
+  const {prepare}=require('../tools/tome_refresh.cjs');
+  const {costInputs}=require('../tools/tome_methods.cjs');
+  const a=fixture();
+  a.frontChallenges=true;
+  a.sourceIndex={size:5,rows:[]};
+  a.methodSlots={'PT-00010':['https://potionous.app/plotter?data=first','']};
+  a.challenges={'PT-00010':['Ca','C','W','F','Du','N','']};
+  a.submissions[1][16]=v('D');
+  a.submissions[1][17]=v('A');
+  a.submissions[1][11]=v('https://potionous.app/plotter?data=second');
+  const {archive,update}=prepare(a,schema);
+  assert.equal(update.receipts[0].status,'Filed');
+  assert.equal(update.receipts[0].uid,'PT-00011');
+  assert.equal(costInputs(archive.entries,update.added).added.length,0);
+  const generated=update.requests.find(r=>r.repeatCell?.range?.startColumnIndex===15);
+  assert.match(generated.repeatCell.cell.userEnteredValue.formulaValue,/X6:CC6/);
+  assert.match(generated.repeatCell.cell.userEnteredValue.formulaValue,/CH6/);
+  const inputs=update.requests.find(r=>r.updateCells?.start?.columnIndex===23).updateCells;
+  assert.equal(inputs.rows[0].values.length,104);
+  assert.equal(inputs.rows[0].values[0].userEnteredValue.numberValue,1);
+  const other=['PT-00012','Single',6,null,[],0,[[0,3]],[[1,1]],[],1,10];
+  assert.equal(organize([...archive.entries,other,update.added[0].map((v,i)=>i===2?7:v)],
+    schema.effects,schema.effects,new Set(['Single'])).positions.get('PT-00011'),6);
+  a.sizes[0]=6;
+  a.entries.push([...a.entries[0]]);
+  a.entries[1][0]='PT-00011';
+  a.entries[1][2]=6;
+  a.challenges['PT-00011']=['Ca','C','D','A','Du','N',''];
+  a.methodSlots['PT-00011']=[a.submissions[1][11].formattedValue,''];
+  const b=prepare(a,schema);
+  assert.equal(b.update.receipts[0].status,'Duplicate');
+  assert.equal(b.update.receipts[0].uid,'PT-00011');
+  assert.equal(costInputs(b.archive.entries,[]).entries.length,1);
+  a.submissions[1][11]=v('https://potionous.app/plotter?data=first');
+  assert.throws(()=>prepare(a,schema),/Plotter ownership/);
+  for(const i of [11,16,17])delete a.submissions[1][i];
+  assert.throws(()=>prepare(a,schema),/Choose a brewing method/);
+  a.challenges['PT-00011']=a.challenges['PT-00010'];
+  assert.throws(()=>prepare(a,schema),/Duplicate master/);
+});

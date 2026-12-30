@@ -37,6 +37,7 @@ function python(payload) {
   }
 }
 
+const {register,costInputs}=require('./tome_methods.cjs');
 const vector=pairs=>pairs.map(([i,n])=>i+'='+n).join(',');
 const maps=['Water','Oil','Wine','Unknown'];
 const salts=['Void Salt','Moon Salt','Sun Salt','Life Salt',"Philosopher's Salt"];
@@ -46,13 +47,13 @@ function prepare(snapshot,schema) {
   const elements=('Life Death Water Fire Earth Life Magic Explosion Water Air Earth Water Life Fire '+
     'Magic Earth Death Earth Water Water Death Air Life Fire Water Earth Explosion Fire Magic Life '+
     'Explosion Explosion Air Fire Magic Water Air Air Magic Magic Death').split(' ');
-  const settings={order,salts,sheetId:snapshot.book,meta:{},elements,indexed:!!snapshot.sourceIndex};
+  const settings={order,salts,sheetId:snapshot.book,meta:{},elements,frontChallenges:!!snapshot.frontChallenges,indexed:!!snapshot.sourceIndex};
   if(snapshot.headers?.some(row=>!same(row,[...schema.herbs,...salts,...schema.effects]))||
      home.some((row,i)=>row[1]?.formattedValue && row[1].formattedValue!==salts[i]))
     throw Error('Check ingredient, salt and effect headers');
   if(!pilotSheets || !custom.some(r=>r?.[0]?.formattedValue==='Final')) throw Error('Missing review metadata');
   const codes=new Map(schema.legendary.map(([code,v])=>[vector(v),code]));
-  const ledger={},masters={},entries=[],routes={...snapshot.routes};
+  const groups=new Map(),ledger={},masters={},entries=[],routes={...snapshot.routes};
   for(const [k,tab] of families.entries()){
     const size=snapshot.sizes?.[k]||Math.max(5,...snapshot.entries.filter(r=>r[1]===k).map(r=>r[2]));
     masters[tab]={ids:Array(4),lastUsedRow:4,rowCount:size};
@@ -62,15 +63,14 @@ function prepare(snapshot,schema) {
     if (!tab || b<0 || !Number.isInteger(row) || row<5 || row>masters[tab].rowCount ||
         !/^PT-\d+$/.test(uid)) throw Error('Check the master layout');
     const key=[b,vector(tiers),vector(herbs),vector(grains)].join('|');
-    if (Object.hasOwn(ledger,key)) throw Error('Duplicate master recipe '+uid);
-    ledger[key]={uid,tab,row};
+    register(ledger,groups,key,{uid,tab,row},snapshot.challenges);
     masters[tab].ids[row-1]=uid;
     masters[tab].lastUsedRow=Math.max(masters[tab].lastUsedRow,row);
     entries.push([uid,tab,row,code,[],b,tiers,herbs,grains,eq,gold]);
   }
   entries.sort((a,b)=>Number(a[0].slice(3))-Number(b[0].slice(3)));
   const archive={settings,results:schema,entries,ledger,submissions,custom,home,ingredientPrices,masters,pilotSheets,
-    methodSlots:snapshot.methodSlots,methodCaptions:snapshot.methodCaptions,recipeDates:snapshot.recipeDates};
+    methodSlots:snapshot.methodSlots,methodCaptions:snapshot.methodCaptions,recipeDates:snapshot.recipeDates,challenges:snapshot.challenges};
   const update=acceptedUpdate(archive);
   for(const row of update.added) routes[row[0]]=update.expectedLinks.get(row[0])?.[0]||'';
   return {archive,update,routes,rates:home.map(r=>[literal(r[2]),literal(r[4])])};
@@ -91,7 +91,7 @@ function plan(snapshot,{audit=false,regroup=false,schema=python(),compute=python
   }
   const entries=archive.entries.concat(added);
   const tabs=new Set(regroup?['Single','Legendary']:added.map(e=>e[1]));
-  const layout=organize(entries,schema.effects,snapshot.order,tabs,snapshot.sourceIndex?119:124);
+  const layout=organize(entries,schema.effects,snapshot.order,tabs,snapshot.frontChallenges?127:snapshot.sourceIndex?119:124);
   const relocated=entries.map(e=>{
     const target=layout.positions.get(e[0]);
     if(!target)return e;
@@ -115,7 +115,7 @@ function plan(snapshot,{audit=false,regroup=false,schema=python(),compute=python
   }
   let calculation, delta;
   if (added.length || audit) {
-    calculation=compute({entries:archive.entries,added,prices:snapshot.ingredientPrices,rates,
+    calculation=compute({...costInputs(archive.entries,added),prices:snapshot.ingredientPrices,rates,
       incumbents:snapshot.incumbents,publishedSalts:snapshot.publishedSalts});
     const {before,after,reranSolver}=calculation;
     const {resultChanges}=require('./tome_results.cjs');

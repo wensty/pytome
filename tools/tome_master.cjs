@@ -178,7 +178,7 @@ function masterPlan(settings,entries,results,links,tab,methods={},otherNames=new
     groups.push(...compactLayout(settings.sheetId,id));
     for(const d of data)d.values.splice(12,5);
   }
-  return {id,title,add,setup,data,format,groups,indexed:!!settings.indexed};
+  return {id,title,add,setup,data,format,groups,indexed:!!settings.indexed,frontChallenges:!!settings.frontChallenges};
 }
 
 // Only new rows receive IDs. Existing IDs and their discussion threads stay in A.
@@ -204,7 +204,10 @@ function publishRows(plan,current,{initialize=false,append=false}={}){
     for(const [left,right] of [[9,10],[11,plan.indexed?12:17]])
       write(start,left,batch(left,right),'userEnteredValue,userEnteredFormat.textFormat,note');
     const offset=plan.indexed?5:0;
-    write(start,17-offset,batch(17-offset,124-offset),'userEnteredValue');
+    if(plan.frontChallenges){
+      write(start,12,batch(12,15),'userEnteredValue');
+      write(start,23,batch(15,119),'userEnteredValue');
+    }else write(start,17-offset,batch(17-offset,124-offset),'userEnteredValue');
     a=b;
   }
   return out;

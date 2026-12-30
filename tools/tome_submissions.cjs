@@ -1,5 +1,6 @@
 // Prepare one Sheets batch from a fresh snapshot. This module has no credentials.
 const {families, masterPlan, publishRows, methodCell, methodColumns, dateColumn, sheetId} = require('./tome_master.cjs');
+const {actionCodes,methodLookup}=require('./tome_methods.cjs');
 const {addSource,sourceLabels}=require('./tome_sources.cjs');
 
 const {tomeChallenges_}=require('./tome_challenges.cjs');
@@ -16,12 +17,12 @@ const cells = (id,r,c,last=c) => ({
 
 // Only a positive Philosopher's Salt amount confirms a zero-ingredient recipe.
 // Other salts don't change the classification. Empty tickets remain unmarked.
-function amountRule(sheetId,first,last,indexed=false) {
+function amountRule(sheetId,first,last,indexed=false,front=false) {
   const submission=sheetId===submissionId;
   const compact=indexed&&!submission;
-  const column=submission?14:compact?121:126, start=compact?'P':'U', end=compact?'BU':'BZ';
+  const column=submission?14:front?16:compact?121:126, start=front?'X':compact?'P':'U', end=front?'CC':compact?'BU':'BZ';
   const inputs=start+first+':'+end+first;
-  const philo=(compact?'BZ':'CE')+first;
+  const philo=(front?'CH':compact?'BZ':'CE')+first;
   const range={...cells(sheetId,first,column),endRowIndex:last};
   const zero='IF(COUNTIF('+philo+',">0")=1,"Z","")';
   const single='IF(MAX('+inputs+')=1,"B","L")';
@@ -112,11 +113,12 @@ function recipeDay(value,fail) {
 // submissions, custom and home are arrays of CellData[] starting at A6, A6
 // and A13. The ledger uses the same sparse game IDs as master_catalog.identity.
 function acceptedUpdate({settings, results, entries, ledger, submissions, custom, home,
-                         ingredientPrices, masters, pilotSheets, methodSlots, methodCaptions, recipeDates={}}) {
+                         ingredientPrices, masters, pilotSheets, methodSlots, methodCaptions, recipeDates={}, challenges}) {
   const requests = [], added = [], receipts = [], links = {}, methods = {}, next = {...ledger};
   const expectedLinks=new Map(), slotUpdates=new Map(), otherNames=new Map();
   const expectedDates=new Map(),newTitles=new Map();
-  const indexed=!!settings.indexed,offset=indexed?5:0;
+  const indexed=!!settings.indexed,offset=indexed?5:0,front=!!settings.frontChallenges;
+  const methodsByInput=methodLookup(ledger,challenges,methodSlots,slotUpdates);
   const ids = new Set(), positions = new Set(), ends = {Single:4, Legendary:4, Other:4};
   let serial = 0;
   for (const {uid,tab,row} of Object.values(ledger)) {
@@ -224,25 +226,25 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
     const fx = vectorKey(tiers), code = legendary.get(fx) || null;
     const family = tiers.length===1 ? 'Single' : code ? 'Legendary' : 'Other';
     const key = [base,fx,vectorKey(herbs),vectorKey(salts)].join('|');
-    // A duplicate adds methods to the existing ID. Renaming a submission
-    // cannot rename, move or duplicate an already published recipe.
-    const prior = next[key], tab=prior?.tab || (name?'Other':family);
+    const plot=instructionUrls(row[11]), extra=instructionUrls(row[3]);
+    if(plot.length>1)fail('Keep one Plotter URL in L and put the others in Method');
+    const incoming=[...new Set([...plot,...extra])];
+    const codes=actionCodes(Array.from({length:6},(_,i)=>literal(row[14+i])));
+    const prior=methodsByInput.select(key,codes,incoming,fail);
+    const tab=prior?.tab || (name?'Other':family);
     const destination = prior || {
       tab,row:++ends[tab],uid:'PT-'+String(++serial).padStart(5,'0')
     };
     const {uid,row:target} = destination;
-    if (prior && ((tab!=='Other' && tab!==family) || (ledger[key] && masters[tab].ids[target-1]!==uid)))
+    if (prior && ((tab!=='Other' && tab!==family) || (ids.has(uid) && masters[tab].ids[target-1]!==uid)))
       fail('Master ID mismatch');
     const day=recipeDay(row[12]?.userEnteredValue,fail);
     if(day!==null){
       const previous=expectedDates.get(uid)??recipeDay(recipeDates[uid],fail);
       if(previous===null||day<previous)expectedDates.set(uid,day);
     }
-    const plot=instructionUrls(row[11]), extra=instructionUrls(row[3]);
-    if(plot.length>1)fail('Keep one Plotter URL in L and put the others in Method');
-    const incoming=[...new Set([...plot,...extra])];
     if(incoming.length){
-      const slots=slotUpdates.get(uid) || (ledger[key]?methodSlots?.[uid]?.slice():Array(indexed?2:methodColumns.length).fill(''));
+      const slots=slotUpdates.get(uid) || (ids.has(uid)?methodSlots?.[uid]?.slice():Array(indexed?2:methodColumns.length).fill(''));
       if(!slots || (indexed?slots.length<2:slots.length!==methodColumns.length))fail('Read the existing method slots');
       for(const url of incoming){
         try { addSource(slots,url,indexed); } catch(error) { fail(error.message); }
@@ -261,7 +263,7 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
       if(tab==='Other') otherNames.set(uid,name || order.filter(i=>vector[i])
         .map(i=>effects[i]+' '+'I'.repeat(vector[i])).join(' + '));
       added.push([uid,tab,target,code,[ticket],base,tiers,herbs,salts,eq,gold]);
-      next[key] = destination;
+      next[methodsByInput.remember(key,destination,codes)] = destination;
     }
     receipts.push({ticket,source,uid,target,tab,status:prior?'Duplicate':'Filed'});
   }
@@ -299,7 +301,7 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
           destination:{...cells(plan.id,m.rowCount+1,1,133-offset),endRowIndex:ends[tab]}}});
     }
     requests.push(...publishRows(plan,m.ids,{append:true}));
-    requests.push(...amountRule(plan.id,added.find(e=>e[1]===tab)[2],ends[tab],indexed));
+    requests.push(...amountRule(plan.id,added.find(e=>e[1]===tab)[2],ends[tab],indexed,front));
   }
   // Append rows first. One date write per PT ID, before the library is sorted.
   for(const [uid,day] of expectedDates){
@@ -310,13 +312,13 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
   for (const {ticket,source,target,tab,status} of receipts) {
     // The remaining six codes are explicitly supplied by contributors.
     if (status==='Filed') requests.push({copyPaste:{source:cells(submissionId,source,15,20),
-      destination:cells(sheetId(tab),target,127-offset,132-offset),pasteType:'PASTE_VALUES'}});
+      destination:cells(sheetId(tab),target,front?17:127-offset,front?22:132-offset),pasteType:'PASTE_VALUES'}});
     if(status==='Filed'){
       const inputs=submissions[source-6];
       const {type,salt}=tomeChallenges_(Array.from({length:63},(_,i)=>Number(literal(inputs[20+i]))));
       for(const [col,code] of [[15,type],[19,salt]]){
         if(code&&literal(inputs[col-1])==='')requests.push({updateCells:{
-          range:cells(sheetId(tab),target,col+112-offset),fields:'userEnteredValue',
+          range:cells(sheetId(tab),target,front?col+2:col+112-offset),fields:'userEnteredValue',
           rows:[{values:[{userEnteredValue:{stringValue:code}}]}]}});
       }
     }
