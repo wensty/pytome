@@ -56,6 +56,13 @@ function organize(entries,effects,order,tabs){
   return {positions,requests,moves};
 }
 
+// Sheets can keep two font sizes but lift their shared URI onto the cell.
+function linkTargets(cell){
+  return cell?.textFormatRuns?.length
+    ? cell.textFormatRuns.map(run=>run.format?.link?.uri??cell.hyperlink)
+    : [cell?.hyperlink];
+}
+
 // Rich text URIs contain literal A1 addresses. Rebase the managed destinations
 // by old PT ID, leaving external brewing links and the rest of each run intact.
 function rebaseLinks(book,entries,positions,cells,checks=[]){
@@ -73,7 +80,7 @@ function rebaseLinks(book,entries,positions,cells,checks=[]){
     const [p,r,c]=key.split(',').map(Number);
     const value=cell.userEnteredValue?.stringValue;
     const runs=cell.textFormatRuns||[];
-    const links=runs.length?runs.map(x=>x.format?.link?.uri):[cell.hyperlink];
+    const links=linkTargets(cell);
     const next=links.map(uri=>{
       const dest=address.get(uri);
       if(c===12&&p!==1&&/^PT-\d+$/.test(value)&&dest?.uid!==value)
@@ -96,7 +103,7 @@ function rebaseLinks(book,entries,positions,cells,checks=[]){
 function verifyLinks(expected,cells){
   for(const [key,{value,next}] of expected){
     const cell=cells.get(key);
-    const links=cell?.textFormatRuns?.length?cell.textFormatRuns.map(x=>x.format?.link?.uri):[cell?.hyperlink];
+    const links=linkTargets(cell);
     if(cell?.userEnteredValue?.stringValue!==value||!same(links,next))
       throw Error('Check the updated recipe links');
   }

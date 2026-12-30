@@ -5,7 +5,7 @@ const {execute,plan,simulate,prepare}=require('../tools/tome_refresh.cjs');
 const {sheetsClient,verifyTargets,homePrices,skirtColumns,rankingIds,saltSlots}=require('../tools/tome_sheets.cjs');
 const {baseId}=require('../tools/tome_results.cjs');
 const {navigationLayout}=require('../tools/tome_navigation.cjs');
-const {anchor}=require('../tools/tome_master.cjs');
+const {anchor,lowlanderRuns}=require('../tools/tome_master.cjs');
 const {organize,rebaseLinks,verifyLinks}=require('../tools/tome_organize.cjs');
 const v=x=>({formattedValue:String(x),userEnteredValue:typeof x==='number'?{numberValue:x}:{stringValue:x}});
 const schema={effects:Array.from({length:41},(_,i)=>'Effect '+i),
@@ -64,6 +64,31 @@ test('move links by ID without overwriting the separate brewing link or a newly 
   data.get('1,5,6').textFormatRuns=patch.textFormatRuns;
   data.get('3,11,12').hyperlink=url(6);
   verifyLinks(changes.expected,data);
+});
+test('Lowlander typography preserves split routes and a shared link through a row move',()=>{
+  const url=r=>anchor('test',baseId+17,'A'+r),route='https://example.org/brew';
+  for(const label of ['1 I','12 II','25 III']){
+    const [amount,tier]=lowlanderRuns(label,route,url(5));
+    assert.equal(label.slice(tier.startIndex),label.split(' ')[1]);
+    assert.equal(amount.format.link.uri,route);
+    assert.equal(tier.format.link.uri,url(5));
+    assert.ok(amount.format.fontSize>tier.format.fontSize);
+    assert.equal(amount.format.bold,true);
+    assert.equal(amount.format.underline||tier.format.underline,false);
+  }
+  const runs=lowlanderRuns('20 III',null,url(5));
+  for(const {format} of runs){
+    assert.equal(format.link.uri,url(5));
+    delete format.link;
+  }
+  const cell={...v('20 III'),hyperlink:url(5),textFormatRuns:runs};
+  const data=new Map([['1,7,8',cell]]);
+  const plan=rebaseLinks('test',[['PT-1','Single',5]],new Map([['PT-1',6]]),data);
+  const patch=plan.requests[0].updateCells.rows[0].values[0];
+  assert.deepEqual(patch.textFormatRuns,lowlanderRuns('20 III',null,url(6)));
+  assert.throws(()=>verifyLinks(plan.expected,data),/updated/);
+  cell.hyperlink=url(6);
+  verifyLinks(plan.expected,data);
 });
 test('manual reorganization is idempotent, skips the solver and rejects stale links',async()=>{
   const a=fixture();a.submissions[1][1]=v('Filed');

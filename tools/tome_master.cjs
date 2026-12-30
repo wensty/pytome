@@ -8,6 +8,18 @@ const rgb=h=>({red:parseInt(h.slice(0,2),16)/255,green:parseInt(h.slice(2,4),16)
 const elements=['Air','Magic','Water','Life','Earth','Death','Fire','Explosion'];
 const colors=['CCCCCC','F2C7FF','99BEFF','6AA84F','D2B189','CAD856','DF9A52','E06666'];
 const ink='693D2C',gold='F1CC83',paper='DBC4A0',pale='EBD5AE',sand='D9BD94',dark='452519',wine='742E23';
+
+// The amount opens the route and the tier opens the record. Keep both
+// targets even when a recipe has no separate Plotter link.
+function lowlanderRuns(label,route,record) {
+  const tier=label.indexOf(' ')+1;
+  if(!tier || !record)throw Error('Check the Lowlander label and recipe link');
+  const run=(startIndex,uri,fontSize,color)=>({startIndex,format:{
+    fontFamily:'Arial',fontSize,bold:true,underline:false,
+    foregroundColorStyle:{rgbColor:rgb(color)},link:{uri}
+  }});
+  return [run(0,route||record,11,dark),run(tier,record,9,'7D3E25')];
+}
 const value=v=>typeof v==='number'?{numberValue:v}:typeof v==='string'?{stringValue:v}:v;
 const cell=(v,format,note)=>({userEnteredValue:value(v),...(format?{userEnteredFormat:format}:{}),...(note?{note}:{})});
 const text=(color=dark,bold=false,size=10,url)=>({fontFamily:'Arial',fontSize:size,bold,foregroundColor:rgb(color),...(url?{link:{uri:url},underline:true}:{})});
@@ -194,14 +206,12 @@ function attachDiscussionLinks(plans,entries,settings){
           if(!n){cells.push({});continue}
           const d=bySource.get('R'+n);
           if(!d)throw Error('Missing master source R'+n);
-          if(v.textFormatRuns){
-            v.textFormatRuns[1].format.link={uri:d.url};
-          }else{
-            const txt=v.userEnteredValue.stringValue;
+          const route=v.textFormatRuns?.[0]?.format?.link?.uri;
+          if(!v.textFormatRuns){
             const prev=v.userEnteredFormat.textFormat;
-            v.textFormatRuns=[{startIndex:0,format:{...prev,link:{uri:d.url}}},{startIndex:txt.indexOf(' ')+1,format:{...prev,link:{uri:d.url}}}];
             v.userEnteredFormat={...v.userEnteredFormat,textFormat:{...prev,link:undefined}};
           }
+          v.textFormatRuns=lowlanderRuns(v.userEnteredValue.stringValue,route,d.url);
           delete v.note;
           cells.push({textFormatRuns:v.textFormatRuns});
         }
@@ -263,4 +273,4 @@ function homeLinks(plans,settings){
   updates.push(h);p.setup.push(h);
   return updates;
 }
-module.exports={attachDiscussionLinks,homeLinks,ingredientTintRules,masterPlan,publishRows,methodCell,anchor,sheetId,families};
+module.exports={attachDiscussionLinks,homeLinks,ingredientTintRules,masterPlan,publishRows,methodCell,anchor,sheetId,families,lowlanderRuns};

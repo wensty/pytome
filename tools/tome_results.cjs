@@ -2,7 +2,7 @@
 // Coordinates below are one-based. Never move a row, recreate a sheet or write a comment.
 'use strict';
 const {isDeepStrictEqual:same}=require('node:util');
-const {sheetId,anchor}=require('./tome_master.cjs');
+const {sheetId,anchor,lowlanderRuns}=require('./tome_master.cjs');
 const baseId=722406320;
 const bases=['Water','Oil','Wine','Unknown'];
 const salts=['Void Salt','Moon Salt','Sun Salt','Life Salt',"Philosopher's Salt"];
@@ -73,8 +73,8 @@ function resultChanges(snapshot,schema,entries,routes,before,after) {
       const [b,e,h]=key.split(',').map(Number),r=rows.get(b+','+e);
       if(!r||!cols[h])throw Error('Missing matrix slot '+key);
       byBase[b]++;
-      put(1,r,cols[h],n+' '+roman[t],{uid,runs:[{startIndex:0,format:link(route(uid))},
-        {startIndex:String(n).length+1,format:link(source(uid))}]});
+      const label=n+' '+roman[t];
+      put(1,r,cols[h],label,{uid,runs:lowlanderRuns(label,route(uid),source(uid))});
     }
     put(0,4,3,low.length+' combinations');
     put(1,3,1,low.length+' combinations\n\nCollect only the effect you want. Other effects along the route are optional. A blank cell means no recipe is on file.');
