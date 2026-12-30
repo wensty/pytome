@@ -506,3 +506,24 @@ test('distinct brewing actions receive distinct adjacent IDs with one solver inp
   a.challenges['PT-00011']=a.challenges['PT-00010'];
   assert.throws(()=>prepare(a,schema),/Duplicate master/);
 });
+
+test('Plotter ownership is unique across recipes and approvals while media can be shared',()=>{
+  const {methodLookup}=require('../tools/tome_methods.cjs');
+  const plot='https://potionous.app/plotter?data=ABC%3D';
+  const other='https://beta.potionous.app/plotter?data=ABC.';
+  const media='https://discord.com/channels/1/2/3';
+  const a={uid:'PT-00001'},b={uid:'PT-00002'};
+  const updates=new Map(), fail=s=>{throw Error(s)};
+  const m=methodLookup({one:a,two:b},{},{[a.uid]:[plot,media]},updates);
+  assert.equal(m.select('one',[],[other],fail),a);
+  assert.throws(()=>m.select('two',[],[other],fail),/Plotter ownership/);
+  assert.throws(()=>m.select('new',[],[plot],fail),/Plotter ownership/);
+  assert.equal(m.select('two',[],[media],fail),b);
+  const fresh='https://potionous.app/plotter?data=NEW';
+  updates.set('PT-00003',[fresh]);
+  m.remember('three',{uid:'PT-00003'},[]);
+  assert.throws(()=>m.select('four',[],[fresh],fail),/Plotter ownership/);
+  const existing=methodLookup({one:a,two:b},{},{[a.uid]:[plot],[b.uid]:[other]},new Map());
+  assert.equal(existing.select('one',[],[media],fail),a);
+  assert.throws(()=>existing.select('one',[],[plot],fail),/Plotter ownership/);
+});

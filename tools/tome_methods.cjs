@@ -39,8 +39,27 @@ function register(ledger,groups,key,record,challenges){
   groups.set(key,siblings);
 }
 
+// The desktop and beta hosts can carry the same share. Old spreadsheet
+// exports also substituted dots for trailing Base64 padding.
+function plotKey(url){
+  if(!url||!isPlotter(url))return '';
+  const data=new URL(url).searchParams.getAll('data');
+  return data.length===1&&data[0]?'data:'+data[0].replace(/[.=]+$/,''):'url:'+url;
+}
+
 function methodLookup(ledger,challenges,methodSlots,updates){
-  const groups=new Map(),known=new Map();
+  const groups=new Map(),known=new Map(),owners=new Map();
+  function track(uid,urls){
+    for(const url of urls){
+      const key=plotKey(url);
+      if(!key)continue;
+      if(!owners.has(key))owners.set(key,new Set());
+      owners.get(key).add(uid);
+    }
+  }
+  // Existing conflicts can be reviewed independently. Do not make them a
+  // prerequisite for reading or refreshing unrelated records.
+  for(const [uid,urls] of Object.entries(methodSlots??{}))track(uid,urls);
   for(const [key,record] of Object.entries(ledger)){
     const base=key.split('#')[0];
     if(!groups.has(base))groups.set(base,[]);
@@ -49,15 +68,19 @@ function methodLookup(ledger,challenges,methodSlots,updates){
   }
   function select(key,codes,urls,fail){
     const siblings=groups.get(key)??[];
-    if(!siblings.length)return;
     const matches=siblings.filter(r=>!incompatible(known.get(r.uid),codes));
-    const plots=urls.filter(isPlotter);
-    const byRoute=siblings.filter(r=>plots.some(u=>(updates.get(r.uid)??methodSlots?.[r.uid]??[]).includes(u)));
-    if(byRoute.length){
-      if(byRoute.length!==1 || !matches.includes(byRoute[0]))fail('Check Plotter ownership and challenge codes');
-      return byRoute[0];
+    const plots=urls.map(plotKey).filter(Boolean);
+    const assigned=new Set(plots.flatMap(p=>[...(owners.get(p)??[])]));
+    if(assigned.size){
+      const owner=matches.find(r=>assigned.has(r.uid));
+      if(assigned.size!==1||!owner)fail('Check Plotter ownership and challenge codes');
+      track(owner.uid,urls);
+      return owner;
     }
-    if(matches.length===1)return matches[0];
+    if(matches.length===1){
+      track(matches[0].uid,urls);
+      return matches[0];
+    }
     if(matches.length>1)fail('Choose a brewing method with the action flags or its Plotter link');
     // Legacy snapshots without method metadata retain their previous behavior.
     if(!challenges && !plots.length && siblings.length===1)return siblings[0];
@@ -69,6 +92,7 @@ function methodLookup(ledger,challenges,methodSlots,updates){
     siblings.push(record);
     groups.set(key,siblings);
     known.set(record.uid,codes);
+    track(record.uid,updates.get(record.uid)??[]);
     return slot;
   }
   return {select,remember};
