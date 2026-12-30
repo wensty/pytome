@@ -259,6 +259,32 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
     }
     verifyTargets(checks,actual,after);
   }
+  async function readLinks(){
+    const cells=new Map();
+    const fields='userEnteredValue,hyperlink,textFormatRuns';
+    const targets=[];
+    // Recipe IDs, the optional fallback route in the effect/stage column,
+    // and both clickable portions of each Lowlander cell.
+    for(let p=2;p<=15;p++){
+      const salt=p===3||p===4,top=salt?11:5,bottom=salt?189:p>=10?117:45;
+      for(const col of [salt?3:1,12])targets.push([p,top,col,bottom,col]);
+    }
+    async function collect(parts){
+      const sheets=await get(parts.map(([p,r,c,end,last])=>
+        ref(p,letters(c)+r+':'+letters(last)+end)),fields);
+      for(const [p,r,c] of parts){
+        const rows=region(sheets,p,r,c);
+        rows.forEach((line,i)=>line.forEach((cell,j)=>{
+          if(cell.hyperlink||cell.textFormatRuns?.length||
+             (p!==1&&c===12&&/^PT-\d+$/.test(value(cell))))
+            cells.set([p,r+i,c+j].join(','),cell);
+        }));
+      }
+    }
+    await collect(targets);
+    for(let r=5;r<=87;r+=28)await collect([[1,r,6,Math.min(r+27,87),63]]);
+    return cells;
+  }
   async function write(requests){
     if(!requests.length||Buffer.byteLength(JSON.stringify(requests))>1900000)
       throw Error('Check the batch size before publishing');
@@ -270,6 +296,6 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
     if(value(tickets[0]?.[0])!=='Ticket'||value(tickets[0]?.[1])!=='Review')throw Error('Check review columns');
     return tickets.some(r=>r[1]?.userEnteredValue?.stringValue==='Accepted');
   }
-  return {read,checkTargets,write,poll,stats};
+  return {read,readLinks,checkTargets,write,poll,stats};
 }
 module.exports={sheetsClient,verifyTargets,tabNames,homePrices,skirtColumns,rankingIds,saltSlots,masterBatches};

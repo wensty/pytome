@@ -17,6 +17,7 @@ if(process.argv[3])for(const [p,r,c,v] of read(process.argv[3]))targets.set([p,r
 let writes=0,summary;
 const mock={
   read:async()=>structuredClone(snapshot),
+  readLinks:async()=>new Map(), // This fixture models values, not the live link surface.
   checkTargets:async(result,after)=>{
     const changes=result.delta?.checks||[];
     if(process.argv[3]||after)verifyTargets(changes,targets,after);
@@ -56,8 +57,16 @@ const mock={
         } else if(page>=17){
           assert.ok(page<=19);
           if(r===1){assert.equal(k,9);continue;}
-          assert.ok(!snapshot.entries.some(e=>e[1]===page-17&&e[2]===r),'overwriting existing recipe');
           const key=[page-17,r].join(',');
+          const old=snapshot.entries.find(e=>e[1]===page-17&&e[2]===r);
+          if(k>=10&&k<=17&&snapshot.methodSlots){
+            const uid=old?.[0]??rows.get(key)?.[0];
+            const slots=snapshot.methodSlots[uid]??=Array(8).fill('');
+            if(old)assert.equal(slots[k-10],'');
+            slots[k-10]=c.userEnteredFormat?.textFormat?.link?.uri||'';
+            if(old)continue;
+          }
+          assert.ok(!old,'overwriting existing recipe');
           if(!rows.has(key))rows.set(key,[]);
           rows.get(key)[k-1]=literal(c.userEnteredValue);
         } else {
@@ -77,6 +86,14 @@ const mock={
       const pairs=(a,b)=>r.slice(a,b).flatMap((n,i)=>n?[[i,n]]:[]);
       snapshot.entries.push([r[0],tab,index,r[1],[],r[8],pairs(83,124),pairs(20,78),pairs(78,83),r[18],r[17]]);
       if(snapshot.sizes)snapshot.sizes[tab]=Math.max(snapshot.sizes[tab],index);
+    }
+    for(const {moveDimension:m} of requests)if(m){
+      const tab=m.source.sheetId-722406337,from=m.source.startIndex+1,to=m.destinationIndex+1;
+      assert.ok(tab===0||tab===1);
+      for(const e of snapshot.entries)if(e[1]===tab){
+        if(e[2]===from)e[2]=to;
+        else if(e[2]>=to&&e[2]<from)e[2]++;
+      }
     }
   }
 };

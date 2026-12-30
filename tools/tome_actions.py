@@ -23,7 +23,7 @@ class RefreshFailed(RuntimeError):
 
 def failure_location(stderr):
     last = (stderr or "").strip().splitlines()[-1:] or [""]
-    frame = r"tome_(?:sheets|refresh|submissions|results|master):[0-9]{1,5}"
+    frame = r"tome_(?:sheets|refresh|submissions|results|master|organize):[0-9]{1,5}"
     match = re.fullmatch(rf"TOME_FAILURE ((?:unknown|{frame}(?: {frame}){{0,2}})(?: HTTP [45][0-9]{{2}})?)", last[0])
     return match[1] if match else "unknown"
 
@@ -70,6 +70,8 @@ def run_job(env, get, post, launch=subprocess.run):
     child.update(PYTHON=sys.executable, TOME_ACCESS_TOKEN=token, TOME_SHEET_ID=book, TOME_ACTIONS="1")
     if inspect:
         child["TOME_INSPECT"] = "1"
+    if env["GITHUB_EVENT_NAME"] == "workflow_dispatch" and env.get("TOME_REGROUP") == "true":
+        child["TOME_REGROUP"] = "1"
     # Raw errors may contain private submission text. Only expose aggregate counts.
     result = launch(["node", str(ROOT / "tools" / "tome_refresh.cjs"), "--apply" if apply else "--dry-run"],
                     cwd=ROOT, env=child, capture_output=True, text=True, timeout=760, check=False)
@@ -94,6 +96,9 @@ def run_job(env, get, post, launch=subprocess.run):
                         f" · Salty X {gold} slots")
     if inspect:
         message += f" · Library checked {int(summary['library'])}"
+    if "moved" in summary:
+        message += (f" · Row moves {int(summary['moved'])} · Changed positions {int(summary['shifted'])}"
+                    f" · Links updated {int(summary.get('links', 0))}")
     if "sheets" in summary:
         stats = summary["sheets"]
         message += (f" · Sheets reads {int(stats['reads'])} · writes {int(stats['writes'])}"

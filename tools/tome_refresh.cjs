@@ -6,6 +6,7 @@ const {spawnSync} = require('node:child_process');
 const {isDeepStrictEqual: same} = require('node:util');
 const {families,sheetId} = require('./tome_master.cjs');
 const {acceptedUpdate} = require('./tome_submissions.cjs');
+const {organize,rebaseLinks,verifyLinks}=require('./tome_organize.cjs');
 
 const root=path.resolve(__dirname,'..');
 function python(payload) {
@@ -71,7 +72,7 @@ function prepare(snapshot,schema) {
   return {archive,update,routes,rates:home.map(r=>[literal(r[2]),literal(r[4])])};
 }
 
-function plan(snapshot,{audit=false,schema=python(),compute=python}={}) {
+function plan(snapshot,{audit=false,regroup=false,schema=python(),compute=python}={}) {
   const {archive,update,routes,rates}=prepare(snapshot,schema);
   const {requests,added,receipts}=update;
   const counts={};
@@ -84,13 +85,24 @@ function plan(snapshot,{audit=false,schema=python(),compute=python}={}) {
       startColumnIndex:8,endColumnIndex:9},fields:'userEnteredValue',
       rows:[{values:[{userEnteredValue:{stringValue:size.toLocaleString('en-US')+' recipes'}}]}]}});
   }
+  const entries=archive.entries.concat(added);
+  const tabs=new Set(regroup?['Single','Legendary']:added.map(e=>e[1]));
+  const layout=organize(entries,schema.effects,snapshot.order,tabs);
+  const relocated=entries.map(e=>{
+    const target=layout.positions.get(e[0]);
+    if(!target)return e;
+    const result=e.slice();result[2]=target;return result;
+  });
+  for(const receipt of receipts)receipt.target=layout.positions.get(receipt.uid)??receipt.target;
+  if(tabs.size)Object.assign(summary,{moved:layout.moves.length,shifted:layout.positions.size});
+  requests.push(...layout.requests);
   let calculation, delta;
   if (added.length || audit) {
     calculation=compute({entries:archive.entries,added,prices:snapshot.ingredientPrices,rates,
       incumbents:snapshot.incumbents,publishedSalts:snapshot.publishedSalts});
     const {before,after,reranSolver}=calculation;
     const {resultChanges}=require('./tome_results.cjs');
-    delta=resultChanges(snapshot,schema,archive.entries.concat(added),routes,before,after);
+    delta=resultChanges(snapshot,schema,relocated,routes,before,after);
     requests.push(...delta.requests);
     Object.assign(summary,{recalculated:true,reranSolver,changed:delta.counts,
       addedColumns:delta.expansions.length,
@@ -100,7 +112,7 @@ function plan(snapshot,{audit=false,schema=python(),compute=python}={}) {
       yields:after.salts.map((s,i)=>s.yields.map((v,j)=>[before.salts[i].yields[j],v]))});
   }
   summary.requests=requests.length;
-  return {requests,receipts,added,summary,calculation,delta,expectedLinks:update.expectedLinks};
+  return {requests,receipts,added,summary,calculation,delta,layout,relocated,expectedLinks:update.expectedLinks};
 }
 
 // This constructs a local copy of review receipts for testing. It has no Sheets client.
@@ -127,20 +139,42 @@ function simulate(snapshot,tickets) {
 
 async function execute(client,apply,options) {
   if(options?.inspect && apply)throw Error('Inspection is read-only');
-  if(!options?.inspect && client.poll && !await client.poll())
+  if(!options?.inspect && !options?.regroup && client.poll && !await client.poll())
     return {accepted:0,requests:0,applied:false,recalculated:false};
   const snapshot=await client.read();
   const result=plan(snapshot,options);
   const out={...result.summary,applied:false};
   if(options?.showReceipts)out.receipts=result.receipts;
   if(!result.requests.length)return out;
+  let links,repairs;
+  if(result.layout.moves.length){
+    links=await client.readLinks();
+    const source=snapshot.entries.map(e=>[e[0],families[e[1]],e[2]]);
+    repairs=rebaseLinks(snapshot.book,source,result.layout.positions,links,result.delta?.checks);
+    result.requests.push(...repairs.requests);
+    out.links=repairs.requests.length;
+    out.requests=result.requests.length;
+    if(Buffer.byteLength(JSON.stringify(result.requests))>1900000)throw Error('Oversized library change');
+  }
   await client.checkTargets(result);
   if(!apply)return out;
   if(!same(snapshot,await client.read()))throw Error('Inputs changed during calculation. Retry with a fresh snapshot.');
+  if(links&&!same(links,await client.readLinks()))throw Error('Recipe links changed during calculation');
   await client.checkTargets(result);
   await client.write(result.requests);
   const after=await client.read();
   const imported=new Map(after.entries.map(e=>[e[0],e]));
+  if(links){
+    if(imported.size!==result.relocated.length)throw Error('Check library size');
+    for(const row of result.relocated){
+      const saved=imported.get(row[0]);
+      if(!saved||families[saved[1]]!==row[1]||saved[2]!==row[2]||saved[5]!==maps[row[5]]||
+          !same(saved.slice(6,9),row.slice(6,9))||[9,10].some(k=>
+            saved[k]!==row[k]&&!(Number.isFinite(saved[k])&&Number.isFinite(row[k])&&
+              Math.abs(saved[k]-row[k])<1e-7)))throw Error('Check library order and recipe data');
+    }
+    verifyLinks(repairs.expected,await client.readLinks());
+  }
   for(const row of result.added){
     const saved=imported.get(row[0]);
     if(!saved||saved[5]!==maps[row[5]]||!same(saved.slice(6,9),row.slice(6,9)))
@@ -172,13 +206,14 @@ async function main(args) {
   const {sheetsClient}=require('./tome_sheets.cjs');
   const client=sheetsClient(process.env.TOME_SHEET_ID,process.env.TOME_ACCESS_TOKEN);
   const summary=await execute(client,args[0]==='--apply',{
-    showReceipts:process.env.TOME_SHOW_RECEIPTS==='1',inspect:process.env.TOME_INSPECT==='1'});
+    showReceipts:process.env.TOME_SHOW_RECEIPTS==='1',inspect:process.env.TOME_INSPECT==='1',
+    regroup:process.env.TOME_REGROUP==='1'});
   return {...summary,sheets:client.stats};
 }
 // Only report locations in the checked-in adapter. Error messages may contain
 // untrusted cell contents, route URLs or identifiers from the private workbook.
 function failureLocation(error) {
-  const allowed=['tome_sheets','tome_refresh','tome_submissions','tome_results','tome_master'];
+  const allowed=['tome_sheets','tome_refresh','tome_submissions','tome_results','tome_master','tome_organize'];
   const frames=[];
   for(const line of String(error?.stack||'').split('\n').slice(1)){
     const match=/[\\/](tome_\w+)\.cjs:(\d{1,5}):\d+\)?$/.exec(line);

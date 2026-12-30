@@ -6,6 +6,7 @@ const {sheetsClient,verifyTargets,homePrices,skirtColumns,rankingIds,saltSlots}=
 const {baseId}=require('../tools/tome_results.cjs');
 const {navigationLayout}=require('../tools/tome_navigation.cjs');
 const {anchor}=require('../tools/tome_master.cjs');
+const {organize,rebaseLinks,verifyLinks}=require('../tools/tome_organize.cjs');
 const v=x=>({formattedValue:String(x),userEnteredValue:typeof x==='number'?{numberValue:x}:{stringValue:x}});
 const schema={effects:Array.from({length:41},(_,i)=>'Effect '+i),
   herbs:Array.from({length:58},(_,i)=>'Herb '+i),legendary:[['VoidSalt-1',[[0,2],[1,3]]]]};
@@ -22,6 +23,66 @@ function fixture(){
   return simulate(b,[id]);
 }
 const options={schema,compute:()=>assert.fail('Unnecessary solve')};
+test('insert complete rows by effect, descending tier, base, salt, equivalent and cost',()=>{
+  const entry=(n,i,t,base,eq,gold,salt=false)=>['PT-'+n,'Single',4+n,null,[],base,[[i,t]],[],
+    salt?[[2,1]]:[],eq,gold];
+  const a=[entry(1,1,3,0,2,6),entry(2,1,3,0,2,8),entry(3,1,2,0,4,9),
+    entry(4,0,1,0,1,3),entry(5,1,3,1,1,3),entry(6,1,3,0,2,7),entry(7,1,3,0,1,2,true)];
+  const opt=[schema.effects,schema.effects.slice().reverse(),new Set(['Single'])];
+  const p=organize(a,...opt);
+  assert.deepEqual(p.moves,['PT-5','PT-6','PT-7']);
+  const rows=a.slice();
+  for(const {moveDimension:m} of p.requests)if(m){
+    assert.equal(m.source.sheetId,baseId+17);
+    assert.equal(m.source.dimension,'ROWS');
+    rows.splice(m.destinationIndex-4,0,...rows.splice(m.source.startIndex-4,1));
+  }
+  assert.deepEqual(rows.map(e=>e[0]),[1,6,2,7,5,3,4].map(i=>'PT-'+i));
+  rows.forEach((e,i)=>assert.equal(p.positions.get(e[0])??e[2],i+5));
+  assert.deepEqual(organize(rows.map((e,i)=>[e[0],e[1],i+5,...e.slice(3)]),...opt).requests,[]);
+  assert.throws(()=>organize(a.slice(1),...opt),/rows/);
+});
+test('legendary slot order survives lexicographic differences and other recipes never move',()=>{
+  const a=['Salt-9','Salt-10','Salt-9'].map((slot,i)=>['PT-'+i,'Legendary',i+5,slot,[],0,[],[],[],2,10]);
+  a.push(['PT-4','Other',6],['PT-5','Other',5]);
+  const p=organize(a,[],[],new Set(['Legendary','Other']));
+  assert.deepEqual([...p.positions],[['PT-2',6],['PT-1',7]]);
+  assert.equal(p.requests[0].moveDimension.source.sheetId,baseId+18);
+});
+test('move links by ID without overwriting the separate brewing link or a newly calculated winner',()=>{
+  const url=row=>anchor('test',baseId+17,'A'+row),route='https://example.org/route';
+  const data=new Map([['1,5,6',{...v('5 III'),textFormatRuns:[
+    {format:{link:{uri:route},bold:true}},{startIndex:2,format:{link:{uri:url(6)}}}]}],
+    ['3,11,12',{...v('PT-1'),hyperlink:url(5)}],['2,6,12',{...v('PT-1'),hyperlink:url(5)}]]);
+  const changes=rebaseLinks('test',[['PT-1','Single',5],['PT-2','Single',6]],
+    new Map([['PT-1',6],['PT-2',5]]),data,[{p:2,r:6,c:12,fields:['textFormatRuns']}]);
+  assert.equal(changes.requests.length,2);
+  const patch=changes.requests[0].updateCells.rows[0].values[0];
+  assert.deepEqual(patch.textFormatRuns[0],data.get('1,5,6').textFormatRuns[0]);
+  assert.equal(patch.textFormatRuns[1].format.link.uri,url(5));
+  assert.throws(()=>verifyLinks(changes.expected,data),/updated/);
+  data.get('1,5,6').textFormatRuns=patch.textFormatRuns;
+  data.get('3,11,12').hyperlink=url(6);
+  verifyLinks(changes.expected,data);
+});
+test('manual reorganization is idempotent, skips the solver and rejects stale links',async()=>{
+  const a=fixture();a.submissions[1][1]=v('Filed');
+  a.entries.push(['PT-00011',0,6,'Effect 0 III',[],'Water',[[0,3]],[[2,1]],[],1,5]);
+  a.sizes[0]=6;
+  let calls=0,writes=0;
+  const client={poll:async()=>false,read:async()=>structuredClone(a),
+    readLinks:async()=>new Map(),checkTargets:async()=>{},write:async reqs=>{
+      assert.equal(reqs[0].moveDimension.destinationIndex,4);
+      writes++;a.entries.reverse();a.entries.forEach((r,i)=>r[2]=5+i);
+    }};
+  const o={...options,regroup:true};
+  assert.equal((await execute(client,false,o)).moved,1);
+  await assert.rejects(execute({...client,readLinks:async()=>new Map([['1,7,6',v(++calls)]])},true,o),/links changed/);
+  assert.equal(writes,0);
+  assert.equal((await execute(client,true,o)).applied,true);
+  assert.equal((await execute(client,true,o)).moved,0);
+  assert.equal(writes,1);
+});
 test('public diagnostics only identify code locations and Sheets HTTP codes',()=>{
   const {failureLocation}=require('../tools/tome_refresh.cjs');
   const err={message:'Sheets read returned 429',stack:'private input\n    at get (/private/tools/tome_sheets.cjs:117:11)\n    at file (/another/private.cjs:7:3)'};
