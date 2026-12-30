@@ -1,6 +1,8 @@
 // One-time migration of the existing native preview. No credentials or network.
 // Keep input rows in place by inserting the result rows from bottom to top.
 const editor = 722406341, submission = 722406340;
+const {tomeNameFormula_,tomeNameHint_,nameHelpers}=require('./tome_names.cjs');
+const nameNote='Choose a starting point. Tiers entered above Final override it. Type a name beside Final to file in Other Recipes. Clear the name to use the automatic label again.';
 const ink='693D2C', dark='452519', wine='742E23', sand='D9BD94', pale='F7E7C5', paper='E0C59D', gold='F1CC83';
 const rgb=h=>Object.fromEntries(['red','green','blue'].map((key,i)=>[key,parseInt(h.slice(i*2,i*2+2),16)/255]));
 const grid=(sheetId,row,col,end=row,right=col)=>({sheetId,startRowIndex:row-1,endRowIndex:end,startColumnIndex:col-1,endColumnIndex:right});
@@ -17,6 +19,14 @@ const style=(bg,fg=dark,bold=false,size=10)=>({backgroundColor:rgb(bg),
   textFormat:{fontFamily:'Arial',fontSize:size,foregroundColor:rgb(fg),bold},
   horizontalAlignment:'CENTER',verticalAlignment:'MIDDLE',wrapStrategy:'CLIP'});
 const border=(color,style='SOLID')=>({style,colorStyle:{rgbColor:rgb(color)}});
+function nameRule() {
+  return {addConditionalFormatRule:{index:0,rule:{
+    ranges:[grid(editor,7,2,205,2)],
+    booleanRule:{condition:{type:'CUSTOM_FORMULA',values:[{
+      userEnteredValue:'=AND(ISODD(ROW()),NOT(ISFORMULA(B7)),LEN(TRIM(B7&""))>0)'
+    }]},format:{backgroundColor:rgb('F5D58E'),textFormat:{bold:true,foregroundColor:rgb(wine)}}}
+  }}};
+}
 const list=(range,items,inputMessage,showCustomUi)=>({setDataValidation:{range,
   rule:{condition:{type:'ONE_OF_LIST',values:items.map(userEnteredValue=>({userEnteredValue}))},
     strict:true,showCustomUi,inputMessage}}});
@@ -75,12 +85,12 @@ function editorMigration({book,names,presets,choices,colors,rowCount,columnCount
       {updateDimensionGroup:{dimensionGroup:{range:{sheetId:editor,dimension:'ROWS',startIndex:2,endIndex:3},depth:1,collapsed:false},fields:'collapsed'}},
       dim('ROWS',3,3,{hiddenByUser:false}),
       value(2,1,'B · Quick pick     C · Find an effect or withdraw a draft'),
-      value(3,1,'Edit the light row. Final shows the tiers saved for this ticket.'),
+      value(3,1,tomeNameHint_()),
       value(4,1,'Blank keeps the preset   ·   1–3 sets a tier   ·   0 removes it'),
       value(2,4,'Click the ticket to return to your submission.'),
       value(3,4,'First five tiers'),value(4,4,'One icon per tier'),
       value(5,3,'Find effect'),
-      note(5,2,'Optional starting point. Your numeric edits take priority when you switch presets.'),
+      note(5,2,nameNote),
       note(5,3,'Choose an effect, then use the link below. To clear an open draft on both tabs, select Withdraw draft, then Confirm withdrawal in this same cell. Clear C to cancel. The ticket stays in place.'),
       value(2,2,'Click Recipe to edit. To withdraw, use Find effect on the next tab.',submission),
       block(grid(submission,5,3),[[{note:'Open the effect editor. The Final row combines the quick pick and your edits.'}]],'note'));
@@ -103,7 +113,6 @@ function editorMigration({book,names,presets,choices,colors,rowCount,columnCount
   // One row formula spills the final 41 numbers. Explicit zero removes a tier.
   const tierRow=r=>'=ARRAYFORMULA(LET(baseLevels,IFNA(INDEX($BD$6:$CR$160,MATCH($B'+r+',$BC$6:$BC$160,0),0),0),manual,I'+r+':AW'+r+',levels,IF(manual<>"",VALUE(manual),baseLevels),IF(levels>0,levels,"")))';
   const icon=(r,i)=>'=IF($AY'+r+'<'+i+',"",INDEX($I$4:$AW$4,1,XMATCH('+i+',SCAN(0,$I'+(r+1)+':$AW'+(r+1)+',LAMBDA(acc,tier,acc+N(tier))),1)))';
-  const label=r=>'=IF(AX'+r+'="","Add effects",IFNA(VLOOKUP(AX'+r+',$AZ$6:$BA$37,2,FALSE),AX'+r+'))';
   const icons=[],helpers=[],labels=[];
   const numeric=['0','1','2','3'];
   const finder=finderRule(names);
@@ -113,13 +122,13 @@ function editorMigration({book,names,presets,choices,colors,rowCount,columnCount
     add({setDataValidation:{range:g(r,2),rule:{condition:{type:'ONE_OF_RANGE',values:[{userEnteredValue:'=$BC$6:$BC$160'}]},strict:true,showCustomUi:true,inputMessage:'Choose a starting point. The numbers you type take priority.'}}},
         {setDataValidation:{range:g(r,3),rule:finder}},
         list(g(r,9,r,49),numeric,'Clear to inherit. Set 1–3 to add or change. Set 0 to remove.',false),
-        block(g(f,1,f,3),[[cell('Final'),cell('=IF($AY'+r+'=0,"—",$BB'+r+')'),cell(go)]]),
+        block(g(f,1,f,3),[[cell('Final'),cell(tomeNameFormula_(r)),cell(go)]]),
         value(f,9,tierRow(r)),
         {mergeCells:{range:g(f,4,f,8),mergeType:'MERGE_ALL'}});
     icons.push([1,2,3,4,5].map(i=>cell(icon(r,i))));
     icons.push([cell('=IF(AY'+r+'=0,"No effects yet",COUNTIF('+range+',">0")&IF(COUNTIF('+range+',">0")=1," effect"," effects")&"   ·   "&AY'+r+'&IF(AY'+r+'=1," tier"," tiers")&IF(AY'+r+'>5,"   ·   5 shown",""))'),{},{},{},{}]);
     helpers.push([cell('=TEXTJOIN(" + ",TRUE,ARRAYFORMULA(IF('+range+'<>"",$I$3:$AW$3&" "&REPT("I",'+range+'),"")))'),cell('=SUM('+range+')')],[{},{}]);
-    labels.push([cell(label(r))],[{}]);
+    labels.push(...nameHelpers(r).map(v=>[cell(v)]));
   }
   add(block(g(6,4,205,8),icons),block(g(6,50,205,51),helpers),block(g(6,54,205,54),labels),
       fill(grid(submission,6,3,105,3),'=HYPERLINK("'+url+'B"&('+ticketMatch+'+5),INDEX('+ce+'$BB$6:$BB$205,'+ticketMatch+'))'),
@@ -149,7 +158,8 @@ function editorMigration({book,names,presets,choices,colors,rowCount,columnCount
   for(const [key,ranges] of colorRanges) conditional(ranges,{type:'NUMBER_GREATER',values:[{userEnteredValue:'0'}]},JSON.parse(key));
   conditional([g(6,9,205,49)],expr('=AND(ISEVEN(ROW()),$C6=I$3)'),rgb('FFE497'));
   conditional([g(6,9,205,49)],expr('=AND(ISEVEN(ROW()),ISNUMBER(I6),I6=0)'),rgb('EAB7A4'));
+  add(nameRule());
   return req;
 }
 
-module.exports={editorMigration,editorCatalog,finderFormula,finderRule};
+module.exports={editorMigration,editorCatalog,finderFormula,finderRule,nameRule,nameNote};

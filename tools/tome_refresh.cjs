@@ -112,7 +112,8 @@ function plan(snapshot,{audit=false,regroup=false,schema=python(),compute=python
       yields:after.salts.map((s,i)=>s.yields.map((v,j)=>[before.salts[i].yields[j],v]))});
   }
   summary.requests=requests.length;
-  return {requests,receipts,added,summary,calculation,delta,layout,relocated,expectedLinks:update.expectedLinks};
+  return {requests,receipts,added,summary,calculation,delta,layout,relocated,
+    expectedLinks:update.expectedLinks,otherNames:update.otherNames};
 }
 
 // This constructs a local copy of review receipts for testing. It has no Sheets client.
@@ -177,7 +178,8 @@ async function execute(client,apply,options) {
   }
   for(const row of result.added){
     const saved=imported.get(row[0]);
-    if(!saved||saved[5]!==maps[row[5]]||!same(saved.slice(6,9),row.slice(6,9)))
+    if(!saved||saved[5]!==maps[row[5]]||!same(saved.slice(6,9),row.slice(6,9))||
+        (row[1]==='Other' && (saved[1]!==2 || saved[3]!==result.otherNames.get(row[0]))))
       throw Error('Check the published recipe '+row[0]);
   }
   for (const r of result.receipts) {

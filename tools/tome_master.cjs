@@ -38,7 +38,7 @@ function methodCell(url) {
     /^https?:\/\/(?:www\.)?discord(?:app)?\.com\//i.test(url)?'Discord':'Method';
   return cell(label,{textFormat:text(wine,true,10,url)});
 }
-function masterPlan(settings,entries,results,links,tab,methods={}){
+function masterPlan(settings,entries,results,links,tab,methods={},otherNames=new Map()){
   const k=families.indexOf(tab),id=sheetId(tab),title=names[k];
   if(k<0)throw Error('Unknown recipe family');
   const open=(id,a)=>anchor(settings.sheetId,id,a);
@@ -98,7 +98,7 @@ function masterPlan(settings,entries,results,links,tab,methods={}){
     const full=tiers.map(([e,t])=>results.effects[e]+' '+'I'.repeat(t)).join(' · ');
     const label=legend?legend.replace('PhiloStone','Stone').replace('PhiloSalt','Philo Salt').replace(/([a-z])Salt/,'$1 Salt').replace('-',' '):full;
     row[0]=cell(uid);
-    row[1]=cell(label,fmt(sand,ink,true,10));
+    row[1]=cell(tab==='Other' ? otherNames.get(uid) || label : label,fmt(sand,ink,true,10));
     const icons=tiers.flatMap(([e,t])=>Array(t).fill(e));
     icons.slice(0,icons.length>6?5:6).forEach((e,j)=>row[2+j]=icon(pic(e),effColor(e)));
     if(icons.length>6)row[7]=cell('+'+(icons.length-5),bar,full);

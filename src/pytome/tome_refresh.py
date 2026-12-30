@@ -41,7 +41,9 @@ def unpack(entry):
                     IngredientNumList(dense(herbs, 58)), SaltGrainList(dense(salts, 5)))
     # Four historical Salty X routes have an unknown base. Preserve these in
     # the existing pool. The submission parser requires a known map for new rows.
-    if (not tiers or family(recipe) != tab or
+    # Other also holds named variants. Their effects still participate in
+    # the same optimization as the two automatically grouped libraries.
+    if (not tiers or (tab != "Other" and family(recipe) != tab) or
             not (herbs or recipe.salt_grain_list[4])):
         raise ValueError(f"Invalid master record {uid}")
     return recipe

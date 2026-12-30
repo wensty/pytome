@@ -93,6 +93,8 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(unpack(test).salt_grain_list[4], 1)
 
     def test_vector_type_and_family_checks(self):
+        self.assertEqual(tuple(unpack(entry(recipe(), "Other")).effect_tier_list),
+                         tuple(unpack(entry(recipe())).effect_tier_list))
         for invalid in ([[0, True]], [[0, -1]], [[0, 4]], [[41, 1]], [[0, 1], [0, 2]]):
             row = entry(recipe())
             row[6] = invalid

@@ -6,9 +6,9 @@ const TOME_SUB_NAME = 'Submission', TOME_FX_NAME = 'Custom Effects';
 
 function pilotRead_(row,effectRow) {
   const ranges = ["'"+TOME_SUB_NAME+"'!A5:CE5", "'"+TOME_SUB_NAME+"'!A6:B105",
-    "'"+TOME_FX_NAME+"'!A5:AW5", "'"+TOME_FX_NAME+"'!A6:A205"];
+    "'"+TOME_FX_NAME+"'!A3", "'"+TOME_FX_NAME+"'!A5:AW5", "'"+TOME_FX_NAME+"'!A6:B205"];
   if (row) ranges.push("'"+TOME_SUB_NAME+"'!U3:CE3", "'"+TOME_SUB_NAME+"'!D"+row+':CE'+row);
-  if (effectRow) ranges.push("'"+TOME_FX_NAME+"'!B"+effectRow+':AW'+effectRow);
+  if (effectRow) ranges.push("'"+TOME_FX_NAME+"'!C"+effectRow+':AW'+effectRow);
   return Sheets.Spreadsheets.get(TOME_COPY, {
     ranges, fields:'spreadsheetId,sheets(properties(sheetId,title),protectedRanges,'+
       'data(startRow,startColumn,rowData(values(formattedValue,userEnteredValue,effectiveValue,hyperlink,note))))'
@@ -47,6 +47,9 @@ function pilotTab_(book, id, name) {
 function pilotModel_(book) {
   if (book.spreadsheetId !== TOME_COPY) throw Error('Wrong workbook.');
   const sub = pilotTab_(book,TOME_SUB,TOME_SUB_NAME), fx = pilotTab_(book,TOME_FX,TOME_FX_NAME);
+  // Older layouts have a protected formula here. Require the installed
+  // layout marker in the protected header before opening any Final cell.
+  fx.names = fx.cell(3,1).userEnteredValue?.stringValue===tomeNameHint_();
   for (const [tab, headers] of [
     [sub, {1:'Ticket',2:'Review',4:'Method',5:'Map',12:'Plotter URL',14:'Amount',21:'01',78:'58',79:'Void',83:'Philo'}],
     [fx, {2:'Quick pick',3:'Find effect',9:'01',49:'41'}]
@@ -96,9 +99,10 @@ function pilotAccess_({sub,fx,tickets}) {
   for (const tab of [sub,fx]) {
     const ranges = [];
     const columns = tab === sub ? [[4,5],[12,13],[15,83]] : [[2,3],[9,49]];
-    for (const [lo,hi] of columns) {
+    if (tab===fx && fx.names) columns.push([2,2,1]);
+    for (const [lo,hi,offset=0] of columns) {
       let last;
-      const rows = tickets.filter(t=>t.open).map(t=>tab===sub?t.r:t.er).sort((a,b)=>a-b);
+      const rows = tickets.filter(t=>t.open).map(t=>tab===sub?t.r:t.er+offset).sort((a,b)=>a-b);
       for (const r of rows) {
         if (last && last.endRowIndex === r-1) last.endRowIndex = r;
         else {
@@ -177,12 +181,17 @@ function pilotDraft_(model,target,edit,day) {
   const t=tickets.find(v=>v.id===target.id);
   if (!t || t.r!==target.r || t.er!==target.er || !t.open || t.locked ||
       !fx.intersects(t.er,2,2) || !sub.intersects(t.r,13,13)) return [];
-  const {col,effect,value,importUrl}=edit, r=t.r;
-  const tab=effect?fx:sub, row=effect?t.er:r;
+  const {col,effect,value,importUrl,rename}=edit, r=t.r;
+  if(rename && (!effect || !fx.names || col!==2))return [];
+  const tab=effect?fx:sub, row=effect?t.er+(rename?1:0):r;
   if (!tab.intersects(row,col,col)) return [];
   const changed=tab.cell(row,col).userEnteredValue||{};
   if (changed.formulaValue || String(changed.stringValue??changed.numberValue??'')!==String(value??'')) return [];
   const requests=importUrl?pilotImport_(model,r,importUrl):[];
+  // A delayed clear must never replace a more recent name. The caller
+  // validates the same plan on a second read under the project lock.
+  if(rename && !value && !tab.cell(row,col).userEnteredValue)
+    return [pilotResetName_(t.er)];
   const stamp=sub.cell(r,13);
   if (value && !stamp.userEnteredValue && !stamp.effectiveValue && !stamp.note &&
       Number.isSafeInteger(day)) requests.push(pilotCell_(r,13,'userEnteredValue',{numberValue:day}));
@@ -216,6 +225,12 @@ function pilotApply_(requests) {
   if (requests.length) Sheets.Spreadsheets.batchUpdate({requests},TOME_COPY);
 }
 
+function pilotResetName_(er) {
+  return {updateCells:{range:{sheetId:TOME_FX,startRowIndex:er,endRowIndex:er+1,
+    startColumnIndex:1,endColumnIndex:2},rows:[{values:[{userEnteredValue:{formulaValue:tomeNameFormula_(er)}}]}],
+    fields:'userEnteredValue,note,textFormatRuns,userEnteredFormat.textFormat.link'}};
+}
+
 // Only clear the inputs already open to contributors. The ticket and review
 // decision stay in their protected cells. A controller can retire the ID later.
 function pilotWithdrawal_(model,er) {
@@ -234,6 +249,11 @@ function pilotWithdrawal_(model,er) {
     requests.push({updateCells:{range:{sheetId:tab.id,startRowIndex:row-1,endRowIndex:row,
       startColumnIndex:lo-1,endColumnIndex:hi},rows:[{values}],
       fields:'userEnteredValue,note,textFormatRuns,userEnteredFormat.textFormat.link'}});
+  }
+  if(fx.names) {
+    const name=fx.cell(er+1,2);
+    snapshot.push([name.userEnteredValue,name.hyperlink,name.note]);
+    requests.push(pilotResetName_(er));
   }
   return {id:t.id,snapshot:JSON.stringify(snapshot),requests};
 }
@@ -275,8 +295,10 @@ function tomePilotEdit(e) {
   if (tab===TOME_FX && col===3 && row>=6 && row<=204 && row%2===0 &&
       e.oldValue==='Withdraw draft' && e.value==='Confirm withdrawal') return pilotWithdrawEdit_(row);
   const effect=tab===TOME_FX;
+  const rename=effect && col===2 && row>=7 && row<=205 && row%2===1;
+  const er=rename?row-1:row;
   if (effect) {
-    if (row<6 || row>204 || row%2 || !(col===2 || (col>=9&&col<=49)) || !e.value) return;
+    if (!rename && (row<6 || row>204 || row%2 || !(col===2 || (col>=9&&col<=49)) || !e.value)) return;
   } else {
     if (tab!==TOME_SUB || row<6 || row>105) return;
     if (col===2) return syncTomePilot();
@@ -286,11 +308,11 @@ function tomePilotEdit(e) {
   }
   pilotMutex_(()=>{
     const first=pilotModel_(pilotRead_(effect?null:row));
-    const target=first.tickets.find(t=>effect?t.er===row:t.r===row);
+    const target=first.tickets.find(t=>effect?t.er===er:t.r===row);
     if (!target || !target.open) return;
     const day=pilotDay_(e.source.getSpreadsheetTimeZone());
-    const edit={col,effect,value:e.value,importUrl:!effect&&col===12?e.value:null};
-    const read=()=>pilotModel_(pilotRead_(target.r,effect?row:null));
+    const edit={col,effect,rename,value:e.value,importUrl:!effect&&col===12?e.value:null};
+    const read=()=>pilotModel_(pilotRead_(target.r,effect?er:null));
     let plan;
     try { plan=pilotDraft_(effect?read():first,target,edit,day); }
     catch (_) { console.log('Unrecognized route or occupied inputs. Use manual entry.'); return; }

@@ -1,6 +1,7 @@
 // Owner maintenance, kept out of the edit trigger. Supply pilotModel_ built
 // from the complete A1:CE105 and A1:BB205 grids, with native protection data.
 // The same batch moves the two sets of inputs and their edit permissions.
+const {tomeNameFormula_,customName}=require('./tome_names.cjs');
 function retireSubmission(model, ticket, pilotAccess) {
   const {sub,fx,tickets} = model;
   const removed = tickets.find(t=>t.id===ticket);
@@ -43,6 +44,13 @@ function retireSubmission(model, ticket, pilotAccess) {
       });
     }
   }
+  function moveName(from,to) {
+    if(!fx.names)return;
+    const source=from && fx.cell(from+1,2);
+    const name=source && customName(source,from);
+    const next=name ? input(source) : {userEnteredValue:{formulaValue:tomeNameFormula_(to)}};
+    write(fx,to+1,2,[next],'userEnteredValue,note,textFormatRuns,userEnteredFormat.textFormat.link');
+  }
   // Leave calculated cells and the hidden lookup tables anchored in place.
   // The two tabs can have different orders. Never infer one from the other.
   const byId=new Map(tickets.map(t=>[t.id,t]));
@@ -70,6 +78,7 @@ function retireSubmission(model, ticket, pilotAccess) {
       if (fx.cell(old.er,1).note) a.note=fx.cell(old.er,1).note;
       write(fx,t.er,1,[a]);
       moveInputs(fx,old.er,t.er,[[2,3],[9,49]]);
+      moveName(old.er,t.er);
     }
   }
   // Retain spare grid capacity, without allocating a new ticket or touching
@@ -78,6 +87,7 @@ function retireSubmission(model, ticket, pilotAccess) {
     'userEnteredValue,note,textFormatRuns,userEnteredFormat.textFormat.link');
   write(fx,final,1,[{}]);
   moveInputs(fx,null,final,[[2,3],[9,49]]);
+  moveName(null,final);
   for (const [sheetId,r,n] of [[sub.id,last,1],[fx.id,final,2]])
     requests.push({updateDimensionProperties:{range:{sheetId,dimension:'ROWS',startIndex:r-1,endIndex:r+n-1},
       properties:{hiddenByUser:true},fields:'hiddenByUser'}});

@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const {acceptedUpdate,amountRule,quickChoices,newEntryFormula} = require('../tools/tome_submissions.cjs');
 const {editorCatalog,editorMigration,finderRule}=require('../tools/tome_effect_editor.cjs');
+const {tomeNameFormula_,nameHelpers}=require('../tools/tome_names.cjs');
 
 function sheetHeaders(range) {
   if(range==='A5:CA5') return [Object.assign([],{2:'Recipe',3:'Method',4:'Map',11:'Plotter URL',20:'01',78:'Void'})];
@@ -187,6 +188,53 @@ function protectedTabs() {
       range:{sheetId},editors:{users:['owner']},unprotectedRanges:[]}]};
   });
 }
+
+test('Final names are independent of the complete effect match and never replace an existing ID',()=>{
+  const data=snapshot(), row=data.submissions[1], top=data.custom.find(r=>r[0].formattedValue==='SUB-002');
+  data.submissions=[row];
+  data.pilotSheets=protectedTabs();
+  row[0].note='PyTome · SUB-002 · Accepted after locking both tabs.';
+  const bottom=[{formattedValue:'Final'}];
+  data.custom=[top,bottom];
+  const col=i=>8+data.settings.order.indexOf(data.results.effects[i]);
+  const tier=(i,t)=>{top[col(i)]=value(t);bottom[col(i)]={formattedValue:t?String(t):''}};
+  tier(1,3);
+  tier(2,2);
+  bottom[1]={userEnteredValue:{formulaValue:tomeNameFormula_(6)},formattedValue:'Effect 2 II + Effect 1 III'};
+  assert.equal(acceptedUpdate(data).added[0][1],'Legendary');
+  const checkName=name=>{
+    const result=acceptedUpdate(data);
+    assert.equal(result.added[0][1],'Other');
+    const write=result.requests.find(r=>r.updateCells?.start?.columnIndex===1).updateCells;
+    assert.deepEqual(write.rows[0].values[0].userEnteredValue,{stringValue:name});
+  };
+  bottom[1]=value('Sun Salt-3');
+  checkName('Sun Salt-3');
+  tier(1,0);
+  bottom[1]=value('  晚霞   brew  ');
+  checkName('晚霞 brew');
+  delete bottom[1];
+  assert.equal(acceptedUpdate(data).added[0][1],'Single');
+  tier(6,2);
+  checkName('Effect 6 II + Effect 2 II');
+  bottom[1]={userEnteredValue:{formulaValue:'=A1'}};
+  assert.throws(()=>acceptedUpdate(data),/plain text/);
+  bottom[1]=value('Add effects');
+  assert.throws(()=>acceptedUpdate(data),/Reserved/);
+  bottom[1]=value('Alias');
+  tier(6,0);
+  tier(1,3);
+  row[4]=value('Oil');delete row[78];
+  const duplicate=acceptedUpdate(data);
+  assert.equal(duplicate.receipts[0].uid,'PT-00001');
+  assert.equal(duplicate.receipts[0].status,'Duplicate');
+  assert.equal(duplicate.added.length,0);
+  data.pilotSheets[1].protectedRanges[0].unprotectedRanges.push({
+    startRowIndex:6,endRowIndex:7,startColumnIndex:1,endColumnIndex:2});
+  assert.throws(()=>acceptedUpdate(data),/sheet protections/);
+  assert.match(newEntryFormula('sample'),/B7:B205/);
+  assert.match(nameHelpers(104)[1],/COUNTA\(I104:AW104\)=0/);
+});
 
 test('paired editor combines presets and overrides and checks the live Final values',()=>{
   const data=snapshot();

@@ -2,6 +2,7 @@
 const {families, masterPlan, publishRows, methodCell, sheetId} = require('./tome_master.cjs');
 
 const {tomeChallenges_}=require('./tome_challenges.cjs');
+const {customName}=require('./tome_names.cjs');
 const submissionId = 722406340;
 const literal = c => c?.userEnteredValue?.numberValue ?? c?.userEnteredValue?.stringValue ?? '';
 const sparse = xs => xs.flatMap((n,i) => n ? [[i,n]] : []);
@@ -41,7 +42,11 @@ function newEntryFormula(bookId) {
   // Match raw inputs by ticket so a later contributor cannot inherit the edit.
   const fx="'Custom Effects'!";
   const counts=range=>'BYROW('+range+',LAMBDA(items,COUNTA(items)))';
-  const editor='HSTACK('+fx+'A6:A205,'+counts(fx+'B6:C205')+'+'+counts(fx+'I6:AW205')+')';
+  // A name alone can start a draft. Check the next row in the same pair.
+  // An unused automatic name displays a dash, including after withdrawal.
+  const names=fx+'B7:B205';
+  const named='VSTACK(('+names+'<>"")*('+names+'<>"—"),0)';
+  const editor='HSTACK('+fx+'A6:A205,'+counts(fx+'B6:C205')+'+'+counts(fx+'I6:AW205')+'+'+named+')';
   const free=['REGEXMATCH(A6:A105&"","^SUB-[0-9]+$")',
     'REGEXMATCH(B6:B105&"","^(Pending|Needs edits)?$")','C6:C105="Add effects"',
     ...['D6:E105','L6:M105','O6:CE105'].map(range=>counts(range)+'=0'),
@@ -92,7 +97,7 @@ function instructionUrls(field) {
 function acceptedUpdate({settings, results, entries, ledger, submissions, custom, home,
                          ingredientPrices, masters, pilotSheets, methodSlots}) {
   const requests = [], added = [], receipts = [], links = {}, methods = {}, next = {...ledger};
-  const expectedLinks=new Map(), slotUpdates=new Map();
+  const expectedLinks=new Map(), slotUpdates=new Map(), otherNames=new Map();
   const ids = new Set(), positions = new Set(), ends = {Single:4, Legendary:4, Other:4};
   let serial = 0;
   for (const {uid,tab,row} of Object.values(ledger)) {
@@ -128,7 +133,7 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
     const id = row[0]?.formattedValue;
     if (!id && paired) {
       const below=custom[i+1] || [];
-      if ([row[0],row[1],row[2],...row.slice(8,49)].some(c=>c?.userEnteredValue) ||
+      if (customName(below[1],i+6) || [row[0],row[1],row[2],...row.slice(8,49)].some(c=>c?.userEnteredValue) ||
           (below[0]?.formattedValue!=='Final' && below.some(c=>c?.userEnteredValue || c?.formattedValue)))
         throw Error('Unnumbered effect inputs');
       continue;
@@ -158,6 +163,9 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
     if (!detail || detail[1]?.userEnteredValue?.formulaValue || detail[2]?.userEnteredValue?.formulaValue)
       fail('Check the effect editor row');
     if (paired) checkPilotApproval(pilotSheets,ticket,source,effectRow,row,detail);
+    let name='';
+    try { if(paired) name=customName(final[1],effectRow); }
+    catch (error) { fail(error.message); }
     // In paired editors C only controls navigation. Older sheets used it as tier.
     const selection = literal(detail[1]), tier = paired ? '' : literal(detail[2]);
     const base = ['Water','Oil','Wine'].indexOf(literal(row[4]));
@@ -195,13 +203,16 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
     const herbs = sparse(amounts.slice(0,58)), salts = sparse(amounts.slice(58));
     if (!herbs.length && !amounts[62]) fail("Zero ingredients require Philosopher's Salt");
     const fx = vectorKey(tiers), code = legendary.get(fx) || null;
-    const tab = tiers.length===1 ? 'Single' : code ? 'Legendary' : 'Other';
+    const family = tiers.length===1 ? 'Single' : code ? 'Legendary' : 'Other';
     const key = [base,fx,vectorKey(herbs),vectorKey(salts)].join('|');
-    const prior = next[key], destination = prior || {
+    // A duplicate adds methods to the existing ID. Renaming a submission
+    // cannot rename, move or duplicate an already published recipe.
+    const prior = next[key], tab=prior?.tab || (name?'Other':family);
+    const destination = prior || {
       tab,row:++ends[tab],uid:'PT-'+String(++serial).padStart(5,'0')
     };
     const {uid,row:target} = destination;
-    if (prior && (prior.tab!==tab || (ledger[key] && masters[tab].ids[target-1]!==uid)))
+    if (prior && ((tab!=='Other' && tab!==family) || (ledger[key] && masters[tab].ids[target-1]!==uid)))
       fail('Master ID mismatch');
     const plot=instructionUrls(row[11]), extra=instructionUrls(row[3]);
     if(plot.length>1)fail('Keep one Plotter URL in L and put the others in Method');
@@ -232,6 +243,8 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
       const gold = herbs.reduce((s,[i,n])=>s+n*ingredientPrices[i],0)
                  + salts.reduce((s,[i,n])=>s+n*rates[i][0],0);
       const eq = herbs.reduce((s,[,n])=>s+n,0) + salts.reduce((s,[i,n])=>s+n*rates[i][1],0);
+      if(tab==='Other') otherNames.set(uid,name || order.filter(i=>vector[i])
+        .map(i=>effects[i]+' '+'I'.repeat(vector[i])).join(' + '));
       added.push([uid,tab,target,code,[ticket],base,tiers,herbs,salts,eq,gold]);
       next[key] = destination;
     }
@@ -246,7 +259,7 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
       const slots=slotUpdates.get(uid);
       if(slots){primary[uid]=slots[0];others[uid]=slots.slice(1).filter(Boolean);}
     }
-    const plan = masterPlan(settings,added,results,primary,tab,others), m = masters[tab];
+    const plan = masterPlan(settings,added,results,primary,tab,others,otherNames), m = masters[tab];
     if (ends[tab]>m.rowCount) {
       requests.push({appendDimension:{sheetId:plan.id,dimension:'ROWS',length:ends[tab]-m.rowCount}});
       requests.push({updateDimensionProperties:{range:{sheetId:plan.id,dimension:'ROWS',
@@ -278,7 +291,7 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
     requests.push({updateCells:{range:cells(submissionId,source,2),fields:'userEnteredValue',
       rows:[{values:[{userEnteredValue:{stringValue:status}}]}]}});
   }
-  return {requests,added,receipts,links,methods,expectedLinks,ledger:next};
+  return {requests,added,receipts,links,methods,expectedLinks,otherNames,ledger:next};
 }
 
 module.exports = {acceptedUpdate,amountRule,quickChoices,newEntryFormula};

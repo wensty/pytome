@@ -4,6 +4,7 @@ const {deflateSync} = require('node:zlib');
 const vm = require('node:vm');
 const {buildPilot} = require('../tools/build_tome_pilot.cjs');
 const {retireSubmission} = require('../tools/tome_queue.cjs');
+const {tomeNameFormula_,tomeNameHint_}=require('../tools/tome_names.cjs');
 const id = 'pilot-test-workbook-0000000001';
 const source = buildPilot(id);
 const subId = 722406340, fxId = 722406341;
@@ -299,8 +300,39 @@ test('holes do not prevent withdrawal on a migrated ticket or import on a later 
   assert.ok(model().tickets.find(t=>t.id==='SUB-100').locked);
 });
 
+test('only open Final B can be named, and a delayed clear cannot erase a replacement',()=>{
+  const {sub,fx,set,context:c,model,edit}=fixture();
+  set(fx,3,1,tomeNameHint_());
+  c.installTomePilot();
+  const m=model();
+  for (let i=1;i<=96;i++)assert.equal(m.fx.intersects(7,i,i),i===2);
+  const event=edit(2,undefined,7);
+  event.range.getSheet=()=>({getSheetId:()=>fxId});
+  set(fx,7,2,'First');
+  c.tomePilotEdit({...event,value:'First'});
+  assert.ok(model().sub.cell(105,13).userEnteredValue.numberValue);
+  set(fx,7,2,'Second');
+  c.tomePilotEdit(event);
+  assert.equal(model().fx.display(7,2),'Second');
+  set(fx,7,2,{});
+  c.tomePilotEdit(event);
+  assert.equal(model().fx.cell(7,2).userEnteredValue.formulaValue,tomeNameFormula_(6));
+  set(fx,7,2,'Third');
+  set(fx,6,3,'Confirm withdrawal');
+  c.pilotWithdrawEdit_(6);
+  assert.equal(model().fx.cell(7,2).userEnteredValue.formulaValue,tomeNameFormula_(6));
+  set(sub,105,2,'Reviewing');
+  c.syncTomePilot();
+  assert.equal(model().fx.intersects(7,2,2),false);
+  set(fx,7,2,{});
+  c.tomePilotEdit(event);
+  assert.equal(model().fx.cell(7,2).userEnteredValue,undefined);
+});
+
 test('retirement compacts independently ordered grids and locks the now unnumbered tail',()=>{
   const {sub,fx,set,context:c,model}=fixture();
+  set(fx,3,1,tomeNameHint_());
+  set(fx,133,2,'Brew');
   for (let er=6;er<=204;er+=2) {
     const id=fx.data[0].rowData[er-1].values[0].formattedValue;
     set(fx,er,1,{formattedValue:id,userEnteredValue:{formulaValue:'=HYPERLINK("'+id+'","'+id+'")'}});
@@ -329,6 +361,8 @@ test('retirement compacts independently ordered grids and locks the now unnumber
   assert.equal(m.sub.display(43,4),'method');
   assert.equal(m.fx.display(130,1),'SUB-037');
   assert.equal(m.fx.display(130,9),'2');
+  assert.equal(m.fx.display(131,2),'Brew');
+  assert.equal(m.fx.cell(133,2).userEnteredValue.formulaValue,tomeNameFormula_(132));
   assert.equal(m.sub.intersects(105,1,90),false);
   assert.equal(m.fx.intersects(204,1,96),false);
   assert.equal(c.pilotReview_(m).length,0);
