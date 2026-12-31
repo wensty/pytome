@@ -27,7 +27,7 @@ const TOME_RULES = [
   {Z:'Zero',B:'Mono',H:'Highlander',L:'Lowlander',A:'–'},
   {P:'Salt-only',CaH:'Card. herbs',CaF:'Card. fungi',Ca:'Cardinal',H:'Herbs',F:'Fungi',
     Cr:'Crystals',O:'Organic',M:'–',A:'Legacy A'},
-  {C:'Cold',L:'Lukewarm',H:'–'},
+  {C:'Cold',L:'Whirl',T:'Teleport',H:'–'},
   {D:'Dry',W:'–'},
   {P:'Salt-only','W-':'Whole',F:'Full',C:'Crack','W+':'Whole+',CF:'Crack & Full',
     'E-':'Extreme','E+':'Extreme+',A:'–'},
@@ -49,6 +49,8 @@ function tomeRuleName_(field,code) {
 }
 
 function tomeRuleCode_(field,value) {
+  // Older entries called travel without teleportation Lukewarm.
+  if (field===2 && value==='Lukewarm') return 'L';
   const label=(value===''||value==='-'||value==='—')?'–':value;
   const entry=Object.entries(TOME_RULES[field]).find(([key,name])=>label===key||label===name);
   if (!entry) throw Error('Invalid challenge in field '+(field+1));

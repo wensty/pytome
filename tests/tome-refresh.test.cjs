@@ -543,7 +543,7 @@ test('frozen comparison columns preserve source-specific PTs and shift every fil
 test('English challenge labels preserve field-specific codes and method identity',()=>{
   const {tomeRuleCode_,tomeRuleName_,tomeNamedRules_}=require('../tools/tome_challenges.cjs');
   const {amountRule}=require('../tools/tome_submissions.cjs');
-  const fields=['Z B H L A','P CaH CaF Ca H F Cr O M A','C L H','D W','P W- F C W+ CF E- E+ A','Du De I So L Sc G R','W N A'];
+  const fields=['Z B H L A','P CaH CaF Ca H F Cr O M A','C L T H','D W','P W- F C W+ CF E- E+ A','Du De I So L Sc G R','W N A'];
   fields.forEach((list,i)=>{
     for(const code of list.split(' ')){
       assert.equal(tomeRuleCode_(i,tomeRuleName_(i,code)),code);
@@ -562,6 +562,14 @@ test('English challenge labels preserve field-specific codes and method identity
   const ticket=a.submissions[1];
   ['Crystals','Lukewarm','Dry','Crack & Full','Moon & Sun','Wasteless'].forEach((s,i)=>ticket[i+14]=v(s));
   assert.equal(prepare(a,schema).update.receipts[0].status,'Duplicate');
+  ticket[15]=v('Whirl');
+  assert.equal(prepare(a,schema).update.receipts[0].status,'Duplicate');
+  ticket[15]=v('Teleport');
+  const teleport=prepare(a,schema).update;
+  assert.equal(teleport.receipts[0].status,'Filed');
+  const heat=teleport.requests.find(r=>r.updateCells?.range?.startColumnIndex===19);
+  assert.equal(heat.updateCells.rows[0].values[1].userEnteredValue.stringValue,'Teleport');
+  ticket[15]=v('L');
   ticket[17]=v('Salt-only');
   assert.throws(()=>prepare(a,schema),/salt-only/);
   ticket[17]=v('Crack');
@@ -569,7 +577,7 @@ test('English challenge labels preserve field-specific codes and method identity
   const out=prepare(a,schema).update;
   assert.equal(out.receipts[0].status,'Filed');
   const row=out.requests.find(r=>r.updateCells?.range?.startColumnIndex===19).updateCells.rows[0];
-  assert.deepEqual(row.values.map(c=>c.userEnteredValue.stringValue),['Card. herbs','Lukewarm','–','Crack','None','Wasteless']);
+  assert.deepEqual(row.values.map(c=>c.userEnteredValue.stringValue),['Card. herbs','Whirl','–','Crack','None','Wasteless']);
   assert.ok(tomeNamedRules_(out.requests.find(r=>r.repeatCell?.range.startColumnIndex===18).repeatCell.cell));
 });
 
