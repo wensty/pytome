@@ -540,6 +540,39 @@ test('frozen comparison columns preserve source-specific PTs and shift every fil
   assert.throws(()=>prepare(a,schema),/Duplicate master/);
 });
 
+test('English challenge labels preserve field-specific codes and method identity',()=>{
+  const {tomeRuleCode_,tomeRuleName_,tomeNamedRules_}=require('../tools/tome_challenges.cjs');
+  const {amountRule}=require('../tools/tome_submissions.cjs');
+  const fields=['Z B H L A','P CaH CaF Ca H F Cr O M A','C L H','D W','P W- F C W+ CF E- E+ A','Du De I So L Sc G R','W N A'];
+  fields.forEach((list,i)=>{
+    for(const code of list.split(' ')){
+      assert.equal(tomeRuleCode_(i,tomeRuleName_(i,code)),code);
+      assert.equal(tomeRuleCode_(i,code),code);
+    }
+    for(const blank of ['','-','–','—'])assert.equal(tomeRuleCode_(i,blank),'AMHWARN'[i]);
+  });
+  assert.throws(()=>tomeRuleCode_(4,'Dry'),/challenge/);
+  const sub=amountRule(722406340,6,104,false,false,false,true)[1].repeatCell.cell;
+  assert.ok(tomeNamedRules_(sub));
+  assert.match(sub.userEnteredValue.formulaValue,/U6:BZ6.*CE6.*"Zero".*"Mono","Lowlander".*"Highlander","–"/);
+  const a=fixture(),old='PT-00010';
+  const flags=['CaH','L','D','CF','Du','W',''];
+  Object.assign(a,{review:true,namedChallenges:true,frontChallenges:true,sourceIndex:{size:5,rows:[]},
+    methodSlots:{[old]:['','']},challenges:{[old]:flags}});
+  const ticket=a.submissions[1];
+  ['Crystals','Lukewarm','Dry','Crack & Full','Moon & Sun','Wasteless'].forEach((s,i)=>ticket[i+14]=v(s));
+  assert.equal(prepare(a,schema).update.receipts[0].status,'Duplicate');
+  ticket[17]=v('Salt-only');
+  assert.throws(()=>prepare(a,schema),/salt-only/);
+  ticket[17]=v('Crack');
+  ticket[16]=v('W');
+  const out=prepare(a,schema).update;
+  assert.equal(out.receipts[0].status,'Filed');
+  const row=out.requests.find(r=>r.updateCells?.range?.startColumnIndex===19).updateCells.rows[0];
+  assert.deepEqual(row.values.map(c=>c.userEnteredValue.stringValue),['Card. herbs','Lukewarm','–','Crack','None','Wasteless']);
+  assert.ok(tomeNamedRules_(out.requests.find(r=>r.repeatCell?.range.startColumnIndex===18).repeatCell.cell));
+});
+
 test('comparison flags separate ingredients and three predictable salts without fetching links',()=>{
   const {compare}=require('../tools/tome_comparison.cjs');
   const {deflateSync}=require('node:zlib');

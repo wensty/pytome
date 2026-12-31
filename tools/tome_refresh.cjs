@@ -47,7 +47,8 @@ function prepare(snapshot,schema) {
   const elements=('Life Death Water Fire Earth Life Magic Explosion Water Air Earth Water Life Fire '+
     'Magic Earth Death Earth Water Water Death Air Life Fire Water Earth Explosion Fire Magic Life '+
     'Explosion Explosion Air Fire Magic Water Air Air Magic Magic Death').split(' ');
-  const settings={order,salts,sheetId:snapshot.book,meta:{},elements,review:!!snapshot.review,frontChallenges:!!snapshot.frontChallenges,indexed:!!snapshot.sourceIndex};
+  const settings={order,salts,sheetId:snapshot.book,meta:{},elements,review:!!snapshot.review,
+    namedChallenges:!!snapshot.namedChallenges,frontChallenges:!!snapshot.frontChallenges,indexed:!!snapshot.sourceIndex};
   if(snapshot.headers?.some(row=>!same(row,[...schema.herbs,...salts,...schema.effects]))||
      home.some((row,i)=>row[1]?.formattedValue && row[1].formattedValue!==salts[i]))
     throw Error('Check ingredient, salt and effect headers');

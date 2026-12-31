@@ -3,7 +3,7 @@ const {families, masterPlan, publishRows, methodCell, methodColumns, dateColumn,
 const {actionCodes,methodLookup}=require('./tome_methods.cjs');
 const {addSource,sourceLabels}=require('./tome_sources.cjs');
 
-const {tomeChallenges_}=require('./tome_challenges.cjs');
+const {tomeChallenges_,tomeRuleCode_,tomeRuleName_}=require('./tome_challenges.cjs');
 const {customName}=require('./tome_names.cjs');
 const {TOME_SUB_NAME,TOME_FX_NAME}=require('./tome_access.cjs');
 const submissionId = 722406340;
@@ -17,16 +17,17 @@ const cells = (id,r,c,last=c) => ({
 
 // Only a positive Philosopher's Salt amount confirms a zero-ingredient recipe.
 // Other salts don't change the classification. Empty tickets remain unmarked.
-function amountRule(sheetId,first,last,indexed=false,front=false,review=false) {
+function amountRule(sheetId,first,last,indexed=false,front=false,review=false,named=false) {
   const submission=sheetId===submissionId;
   const compact=indexed&&!submission;
   const column=submission?14:review?19:front?16:compact?121:126, start=review?'AA':front?'X':compact?'P':'U', end=review?'CF':front?'CC':compact?'BU':'BZ';
   const inputs=start+first+':'+end+first;
   const philo=(review?'CK':front?'CH':compact?'BZ':'CE')+first;
   const range={...cells(sheetId,first,column),endRowIndex:last};
-  const zero='IF(COUNTIF('+philo+',">0")=1,"Z","")';
-  const single='IF(MAX('+inputs+')=1,"B","L")';
-  const formulaValue='=IF(COUNTIF('+inputs+',">0")=0,'+zero+',IF(COUNTIF('+inputs+',">0")=1,'+single+',IF(MAX('+inputs+')=1,"H","'+(review?'-':'A')+'")))';
+  const label=code=>'"'+(named?tomeRuleName_(0,code):review&&code==='A'?'-':code)+'"';
+  const zero='IF(COUNTIF('+philo+',">0")=1,'+label('Z')+',"")';
+  const single='IF(MAX('+inputs+')=1,'+label('B')+','+label('L')+')';
+  const formulaValue='=IF(COUNTIF('+inputs+',">0")=0,'+zero+',IF(COUNTIF('+inputs+',">0")=1,'+single+',IF(MAX('+inputs+')=1,'+label('H')+','+label('A')+')))';
   return [
     {setDataValidation:{range}},
     {repeatCell:{range,cell:{userEnteredValue:{formulaValue}},fields:'userEnteredValue'}}
@@ -115,11 +116,12 @@ function recipeDay(value,fail) {
 const defaults=['M','H','W','A','R','N'];
 function reviewCodes(row){
   const {type,salt}=tomeChallenges_(Array.from({length:63},(_,i)=>Number(literal(row[20+i]))),true);
-  return defaults.map((fallback,i)=>{
+  return defaults.map((_,i)=>{
     if(i===0)return type;
     if(i===4)return salt;
-    const value=literal(row[14+i]);
-    return !value||value==='-'?fallback:value;
+    const code=tomeRuleCode_(i+1,literal(row[14+i]));
+    if(i===3&&code==='P'&&type!=='P')throw Error('Salt-only grind requires a salt-only recipe');
+    return code;
   });
 }
 
@@ -312,7 +314,7 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
           destination:{...cells(plan.id,m.rowCount+1,1,133-offset+(review?3:0)),endRowIndex:ends[tab]}}});
     }
     requests.push(...publishRows(plan,m.ids,{append:true}));
-    requests.push(...amountRule(plan.id,added.find(e=>e[1]===tab)[2],ends[tab],indexed,front,review));
+    requests.push(...amountRule(plan.id,added.find(e=>e[1]===tab)[2],ends[tab],indexed,front,review,settings.namedChallenges));
   }
   // Append rows first. One date write per PT ID, before the library is sorted.
   for(const [uid,day] of expectedDates){
@@ -324,7 +326,9 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
     if(review&&status==='Filed'){
       const codes=reviewCodes(submissions[source-6]);
       requests.push({updateCells:{range:cells(sheetId(tab),target,20,25),fields:'userEnteredValue',
-        rows:[{values:codes.map((v,i)=>({userEnteredValue:{stringValue:v===defaults[i]?'-':v}}))}]}});
+        rows:[{values:codes.map((v,i)=>({userEnteredValue:{
+          stringValue:settings.namedChallenges?tomeRuleName_(i+1,v):v===defaults[i]?'-':v
+        }}))}]}});
     }
     if (!review&&status==='Filed') requests.push({copyPaste:{source:cells(submissionId,source,15,20),
       destination:cells(sheetId(tab),target,front?17:127-offset,front?22:132-offset),pasteType:'PASTE_VALUES'}});

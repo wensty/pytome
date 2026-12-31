@@ -7,6 +7,7 @@ const {indexTitle,indexId,readIndex}=require('./tome_source_index.cjs');
 const {TOME_SUB_NAME,TOME_FX_NAME}=require('./tome_access.cjs');
 const {tomeClock_}=require('./tome_clock.cjs');
 const {amountRule}=require('./tome_submissions.cjs');
+const {tomeNamedRules_,tomeRuleCode_}=require('./tome_challenges.cjs');
 const tabNames=['Home','Dull Lowlander','Normal III','Salty Skirt','Salty X','Normal III · Gold',
   'Dull III · Ingredients','Dull III · Gold','Highlander III · Ingredients','Highlander III · Gold',
   ...['Normal','Dull','Highlander'].flatMap(m=>['Ingredients','Gold'].map(v=>'Machine · '+m+' · '+v)),
@@ -225,15 +226,17 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
          header[125-offset]?.formattedValue!=='Amount'||size<5||size>20000)throw Error('Check master header or capacity');
       sizes.push(size);
     }
+    let namedChallenges=false;
     for(const batch of masterBatches(sizes,indexed,review)){
       const data=await get(batch.map(b=>b.range),'userEnteredValue,hyperlink,note');
       for(const {k,start} of batch){
         const p=k+17,block=region(data,p,start,1);
         for(const [j,raw] of block.entries()){
           const r=normalize(raw);
+          if(review&&k===0&&start+j===5)namedChallenges=tomeNamedRules_(r[125-offset]);
           const uid=value(r[0]);
           if(!uid){
-            const generated=amountRule(baseId+p,start+j,start+j,indexed,frontChallenges,review)[1].repeatCell.cell.userEnteredValue.formulaValue;
+            const generated=amountRule(baseId+p,start+j,start+j,indexed,frontChallenges,review,namedChallenges)[1].repeatCell.cell.userEnteredValue.formulaValue;
             if(r.some((c,i)=>c.note || (value(c)!=null && !(i===125-offset&&value(c)===generated))))
               throw Error('Unregistered master row in '+name(p));
             continue;
@@ -241,7 +244,7 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
           if(!/^PT-\d+$/.test(uid)||Object.hasOwn(methodSlots,uid))throw Error('Invalid or duplicate master ID');
           challenges[uid]=Array.from({length:7},(_,i)=>{
             const code=value(r[126-offset+i])??'';
-            return review&&(!code||code==='-')?['M','H','W','A','R','N',''][i]:code;
+            return review&&i<6?tomeRuleCode_(i+1,code):code;
           });
           // Null means occupied by a non-link, a note or a formula. Never overwrite it.
           const date=r[dateColumn-1];
@@ -271,7 +274,7 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
       if(route&&/^https?:\/\//i.test(route))routes[uid]=route;
     }
     const ingredientPrices=homePrices(priceData,headers[0].slice(0,58));
-    return {book,submissions,custom,pilotSheets,home,order:effects,entries,routes,methodSlots,methodCaptions,recipeDates,challenges,frontChallenges,review,sizes,headers,ingredientPrices,sourceIndex,jumps,
+    return {book,submissions,custom,pilotSheets,home,order:effects,entries,routes,methodSlots,methodCaptions,recipeDates,challenges,frontChallenges,review,namedChallenges,sizes,headers,ingredientPrices,sourceIndex,jumps,
       axes:{rows:axesRows.map(names),cols:names(axesCols[0])},ss:skirtColumns(ss[0],headers[0]),incumbents,publishedSalts};
   }
   async function checkTargets(plan,after=false){

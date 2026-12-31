@@ -246,6 +246,27 @@ test('only an explicit pour on a matching Plotter route suggests wet base',()=>{
   set(sub,8,17,'D');
   assert.equal(paste(8,[{type:'pour-solvent'}]),'D');
   assert.equal(paste(9,[{type:'pour-solvent'},{type:'set-position'}]),'');
+  set(sub,10,14,{userEnteredValue:{formulaValue:'="Mono"'}});
+  assert.equal(paste(10,[{type:'pour-solvent'}]),'–');
+});
+
+test('named challenges suggest ingredient and salt labels without overriding edits',()=>{
+  const {context:c,set,edit,sub,model}=fixture();
+  c.installTomePilot();
+  set(sub,105,14,{userEnteredValue:{formulaValue:'="Mono"'}});
+  const add=col=>{
+    set(sub,105,col,{userEnteredValue:{numberValue:1}});
+    c.tomePilotEdit(edit(col,'1'));
+  };
+  add(21);
+  assert.equal(model().sub.display(105,15),'Card. herbs');
+  assert.equal(model().sub.display(105,19),'None');
+  add(80);
+  add(81);
+  assert.equal(model().sub.display(105,19),'Moon & Sun');
+  set(sub,105,15,'Herbs');
+  add(27);
+  assert.equal(model().sub.display(105,15),'Herbs');
 });
 
 test('only explicit confirmation clears the matching open inputs on both tabs',()=>{

@@ -21,4 +21,38 @@ function tomeChallenges_(items,review=false) {
   return {type,salt};
 }
 
-module.exports={tomeChallenges_};
+// In column order from Amount through Stir. A dash is a known permission,
+// while a blank draft is still open for input. Codes are field-specific.
+const TOME_RULES = [
+  {Z:'Zero',B:'Mono',H:'Highlander',L:'Lowlander',A:'–'},
+  {P:'Salt-only',CaH:'Card. herbs',CaF:'Card. fungi',Ca:'Cardinal',H:'Herbs',F:'Fungi',
+    Cr:'Crystals',O:'Organic',M:'–',A:'Legacy A'},
+  {C:'Cold',L:'Lukewarm',H:'–'},
+  {D:'Dry',W:'–'},
+  {P:'Salt-only','W-':'Whole',F:'Full',C:'Crack','W+':'Whole+',CF:'Crack & Full',
+    'E-':'Extreme','E+':'Extreme+',A:'–'},
+  {Du:'None',De:'Void',I:'Life',So:'Sun',L:'Moon',Sc:'Philo',G:'Moon & Sun',R:'–'},
+  {W:'Wasteless',N:'–',A:'Legacy A'}
+];
+
+function tomeNamedRules_(cell) {
+  // The protected Amount formula distinguishes the two layouts even when
+  // a ticket is empty or all of its other values are still short codes.
+  return !!cell?.userEnteredValue?.formulaValue?.includes('"Mono"');
+}
+
+function tomeRuleName_(field,code) {
+  if (!code) return '';
+  const rules=TOME_RULES[field];
+  if (!Object.prototype.hasOwnProperty.call(rules,code)) throw Error('Invalid challenge code');
+  return rules[code];
+}
+
+function tomeRuleCode_(field,value) {
+  const label=(value===''||value==='-'||value==='—')?'–':value;
+  const entry=Object.entries(TOME_RULES[field]).find(([key,name])=>label===key||label===name);
+  if (!entry) throw Error('Invalid challenge in field '+(field+1));
+  return entry[0];
+}
+
+module.exports={tomeChallenges_,tomeNamedRules_,tomeRuleCode_,tomeRuleName_};

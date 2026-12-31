@@ -54,11 +54,12 @@ function pilotImport_(model, row, url) {
     amounts:Array.from({length:61},(_,i)=>current(21+i)),
     names:Array.from({length:63},(_,i)=>sub.display(3,21+i))};
   const {writes,poured} = pyTomePlotterPlan_(state,url,true);
-  if (poured && current(17)==='' && !sub.cell(row,17).note) writes.push([17,'W']);
+  const wetLabel=tomeNamedRules_(sub.cell(row,14))?tomeRuleName_(3,'W'):'W';
+  if (poured && current(17)==='' && !sub.cell(row,17).note) writes.push([17,wetLabel]);
   return writes.map(([col,v])=>{
     const map = col===5 && ['Water','Oil','Wine'].includes(v);
     const quantity = col>=21 && col<=81 && Number.isSafeInteger(v) && v>0;
-    const wet = col===17 && v==='W';
+    const wet = col===17 && v===wetLabel;
     if (!(map || quantity || wet) || !sub.intersects(row,col,col) || current(col)!=='')
       throw Error('Unexpected Plotter target.');
     return pilotCell_(row,col,'userEnteredValue',map||wet ? {stringValue:v} : {numberValue:v});
@@ -102,8 +103,10 @@ function pilotDraft_(model,target,edit,day) {
     if (i>=0) items[i]=q.rows[0].values[0].userEnteredValue.numberValue;
   }
   if (!items.every(n=>Number.isSafeInteger(n)&&n>=0)) return requests;
-  const {type,salt}=tomeChallenges_(items);
-  for (const [c,code] of [[15,type],[19,salt]]) {
+  const named=tomeNamedRules_(sub.cell(r,14));
+  const {type,salt}=tomeChallenges_(items,named);
+  for (const [c,raw] of [[15,type],[19,salt]]) {
+    const code=named?tomeRuleName_(c-14,raw):raw;
     const cell=sub.cell(r,c), prior=cell.userEnteredValue?.stringValue;
     // Only update an earlier suggestion while it still matches its marker.
     const marker=v=>'Suggested from quantities · '+v;

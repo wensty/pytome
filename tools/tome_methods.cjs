@@ -18,7 +18,7 @@ function costInputs(entries,added){
 // Type, salt and amount describe the ingredients. Missing action values are
 // unknown. A new ID requires an actual difference between two recorded actions.
 const actions=[1,2,3,5];
-const allowed=[['C','L','H'],['D','W'],['F','E+','E-','W+','W-','A'],['N','W','A']];
+const allowed=[['C','L','H'],['D','W'],['F','E+','E-','W+','W-','A','C','CF','P'],['N','W','A']];
 function actionCodes(codes){
   return actions.map((i,k)=>{
     const code=codes?.[i]??'';
