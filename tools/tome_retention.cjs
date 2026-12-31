@@ -9,6 +9,10 @@ const {customName,tomeNameFormula_}=require('./tome_names.cjs');
 // clock must commit together even if the runner stops before compaction.
 function stampReceipts(result,submissions,now) {
   for (const r of result.receipts) {
+    if(r.remote){
+      result.requests.push(...require('./tome_feishu.cjs').stamp(r,now));
+      continue;
+    }
     const status=submissions[r.source-6][1];
     if (tomeClock_(r.ticket,'Accepted',status.note,now).unknown) throw Error('Review the existing status note');
     const change=result.requests.map(q=>q.updateCells).find(c=>

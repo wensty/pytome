@@ -125,7 +125,7 @@ function reviewCodes(row){
   });
 }
 
-function acceptedUpdate({settings, results, entries, ledger, submissions, custom, home,
+function acceptedUpdate({settings, results, entries, ledger, submissions, custom, home,external=[],
                          ingredientPrices, masters, pilotSheets, methodSlots, methodCaptions, recipeDates={}, challenges}) {
   const requests = [], added = [], receipts = [], links = {}, methods = {}, next = {...ledger};
   const expectedLinks=new Map(), slotUpdates=new Map(), otherNames=new Map();
@@ -178,11 +178,18 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
     if (paired && final?.[0]?.formattedValue!=='Final') throw Error('Broken effect row pair');
     customById.set(id,{row,final,effectRow:i+6});
   }
-  for (const [offset,row] of submissions.entries()) {
+  if(external.length&&!(paired&&pilotSheets&&review&&settings.directSources))
+    throw Error('Missing Feishu filing prerequisites');
+  const incomingFS=require('./tome_feishu.cjs').asInputs(external,order);
+  const allRows=submissions.concat(incomingFS.map(t=>t.row));
+  for (const [offset,row] of allRows.entries()) {
     if (!row || !row.some(c=>c?.userEnteredValue || c?.formattedValue)) continue;
     const ticket = literal(row[0]), source = offset+6;
-    if (!/^SUB-\d+$/.test(ticket) || tickets.has(ticket)) throw Error('Missing or duplicate submission ticket');
-    tickets.add(ticket);
+    const fs=incomingFS[offset-submissions.length];
+    if (!fs){
+      if (!/^SUB-\d+$/.test(ticket) || tickets.has(ticket)) throw Error('Missing or duplicate submission ticket');
+      tickets.add(ticket);
+    }
     // A status formula or a self-filled draft cannot authorize publication.
     if (literal(row[1])!=='Accepted') continue;
     const fail = msg => {throw Error(ticket+' · '+msg)};
@@ -194,10 +201,10 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
       return Number(n);
     };
     // C is a generated display label. Only the editor holds recipe inputs.
-    const {row:detail,final,effectRow} = customById.get(ticket)||{};
+    const {row:detail,final,effectRow} = fs?{row:fs.detail,final:fs.final,effectRow:fs.external.source}:customById.get(ticket)||{};
     if (!detail || detail[1]?.userEnteredValue?.formulaValue || detail[2]?.userEnteredValue?.formulaValue)
       fail('Check the effect editor row');
-    if (paired) checkPilotApproval(pilotSheets,ticket,source,effectRow,row,detail);
+    if (paired && !fs) checkPilotApproval(pilotSheets,ticket,source,effectRow,row,detail);
     let name='';
     try { if(paired) name=customName(final[1],effectRow); }
     catch (error) { fail(error.message); }
@@ -287,7 +294,7 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
       added.push([uid,tab,target,code,[ticket],base,tiers,herbs,salts,eq,gold]);
       next[methodsByInput.remember(key,destination,codes)] = destination;
     }
-    receipts.push({ticket,source,uid,target,tab,status:prior?'Duplicate':'Filed'});
+    receipts.push({ticket,source,uid,target,tab,status:prior?'Duplicate':'Filed',...(fs?{remote:fs.external}:{})});
   }
   if (paired && (tickets.size!==customById.size || [...tickets].some(id=>!customById.has(id))))
     throw Error('Mismatched ticket sets');
@@ -333,7 +340,7 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
   }
   for (const {ticket,source,target,tab,status} of receipts) {
     if(review&&status==='Filed'){
-      const codes=reviewCodes(submissions[source-6]);
+      const codes=reviewCodes(allRows[source-6]);
       requests.push({updateCells:{range:cells(sheetId(tab),target,20,25),fields:'userEnteredValue',
         rows:[{values:codes.map((v,i)=>({userEnteredValue:{
           stringValue:settings.namedChallenges?tomeRuleName_(i+1,v):v===defaults[i]?'-':v
@@ -350,6 +357,7 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
           rows:[{values:[{userEnteredValue:{stringValue:code}}]}]}});
       }
     }
+    if(source>submissions.length+5)continue; // Remote receipt is committed by stampReceipts.
     // Sheets API writes do not run the owner's edit trigger. Close the approval
     // receipt in the same batch, without touching any threaded comments.
     if (paired) requests.push({updateCells:{range:cells(submissionId,source,1),fields:'note',

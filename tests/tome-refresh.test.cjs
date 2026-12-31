@@ -28,6 +28,31 @@ function fixture(){
   return simulate(b,[id]);
 }
 const options={schema,compute:()=>assert.fail('Unnecessary solve')};
+test('protected mirror approval and Google ticket can file identical inputs in one atomic batch',()=>{
+  const a=fixture(), data={base:0,tiers:[3,...Array(40).fill(0)],items:[1,...Array(62).fill(0)],
+    date:'2026-12-31',name:'',urls:[],actions:['H','W','A','N']};
+  const row=['FS-001','Accepted','','','Water','Effect 0 III','Herb 0 × 1','','','','',data.date,'',
+    '1234567890abcdef',JSON.stringify(data)];
+  row.push(require('node:crypto').createHash('sha256').update(
+    JSON.stringify([row[0],...row.slice(3,12),row[13],row[14]])).digest('hex'));
+  const q={properties:{sheetId:722406344,title:'Mirror review'},protectedRanges:[{
+    range:{sheetId:722406344},description:'pyTome / Feishu owner review',editors:{users:['fixture']}}],
+    data:[{startRow:3,rowData:[{values:[v('Ticket'),...Array(14),v('Digest')]},{values:row.map(v)}]}]};
+  const read=()=>require('../tools/tome_feishu.cjs').reviews([q,...a.pilotSheets]);
+  Object.assign(a,{review:true,frontChallenges:true,directSources:true,external:read(),
+    methodSlots:{'PT-00010':['','']},challenges:{'PT-00010':['CaH','H','W','A','Du','N','']}});
+  const {update}=prepare(a,schema);
+  assert.deepEqual(update.receipts.map(t=>[t.ticket,t.uid]),[['SUB-005','PT-00011'],['FS-001','PT-00012']]);
+  require('../tools/tome_retention.cjs').stampReceipts(update,a.submissions,new Date());
+  assert.equal(update.requests.filter(r=>r.updateCells?.start?.sheetId===722406344).length,3);
+  q.protectedRanges[0].warningOnly=true;
+  assert.throws(read);
+  q.protectedRanges[0].warningOnly=false;
+  q.data[0].rowData[1].values[1]=v('Reviewing');
+  assert.deepEqual(read(),[]);
+  q.data[0].rowData[1].values[3]=v('tampered');
+  assert.throws(read);
+});
 test('direct layout preserves exact duplicates as adjacent PT candidates, even on reread',()=>{
   const a=fixture(),route='https://potionous.app/plotter?data=same';
   const flags=['CaH','H','W','A','Du','N',''];

@@ -68,6 +68,8 @@ def run_job(env, get, post, launch=subprocess.run):
     verify_owner(book, token, get)
     child = {k: env[k] for k in ("PATH", "HOME", "LANG", "TMPDIR", "LD_LIBRARY_PATH") if k in env}
     child.update(PYTHON=sys.executable, TOME_ACCESS_TOKEN=token, TOME_SHEET_ID=book, TOME_ACTIONS="1")
+    if env.get("TOME_FS_REVIEW") == "1":
+        child["TOME_FS_REVIEW"] = "1"
     if inspect:
         child["TOME_INSPECT"] = "1"
     if env["GITHUB_EVENT_NAME"] == "workflow_dispatch" and env.get("TOME_REGROUP") == "true":

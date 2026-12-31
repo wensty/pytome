@@ -13,7 +13,7 @@ const tabNames=['Home','Dull Lowlander','Normal III','Salty Skirt','Salty X','No
   ...['Normal','Dull','Highlander'].flatMap(m=>['Ingredients','Gold'].map(v=>'Machine · '+m+' · '+v)),
   null,...libraryTitles,TOME_SUB_NAME,TOME_FX_NAME,indexTitle];
 // Offset 16 is retired. Never shift the stable tab IDs after it.
-const name=p=>tabNames[p];
+const name=p=>p===24?'Mirror review':tabNames[p];
 const ref=(p,range)=>"'"+name(p)+"'!"+range;
 const value=c=>c?.userEnteredValue?.numberValue??c?.userEnteredValue?.stringValue??c?.userEnteredValue?.formulaValue??null;
 const lines=b=>(b.rowData||[]).map(row=>row.values||[]);
@@ -186,6 +186,10 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
     return b.sheets;
   }
   const one=async(p,range,fields)=>lines((await get([ref(p,range)],fields))[0].data[0]);
+  async function feishu(){
+    if(process.env.TOME_FS_REVIEW!=='1')return [];
+    return require('./tome_feishu.cjs').reviews(await get([ref(24,'A4:P104'),ref(20,'A5:B5')],'userEnteredValue',true));
+  }
   async function read(){
     const pair=await get([ref(20,'A5:CE105'),ref(21,'A5:AW205')],undefined,true);
     const pilotSheets=pair.map(({properties,protectedRanges})=>({properties,protectedRanges}));
@@ -288,7 +292,7 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
       if(route&&/^https?:\/\//i.test(route))routes[uid]=route;
     }
     const ingredientPrices=homePrices(priceData,headers[0].slice(0,58));
-    return {book,submissions,custom,pilotSheets,home,order:effects,entries,routes,methodSlots,methodCaptions,recipeDates,challenges,frontChallenges,review,namedChallenges,sizes,headers,ingredientPrices,sourceIndex,jumps,
+    return {book,external:await feishu(),submissions,custom,pilotSheets,home,order:effects,entries,routes,methodSlots,methodCaptions,recipeDates,challenges,frontChallenges,review,namedChallenges,sizes,headers,ingredientPrices,sourceIndex,jumps,
       directSources,axes:{rows:axesRows.map(names),cols:names(axesCols[0])},ss:skirtColumns(ss[0],headers[0]),incumbents,publishedSalts};
   }
   async function checkTargets(plan,after=false){
@@ -356,7 +360,7 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
       const clock=tomeClock_(id,b?.userEnteredValue?.stringValue,b?.note,now);
       return clock.due || clock.note!==undefined;
     });
-    return {accepted,maintenance};
+    return {accepted:accepted||(await feishu()).some(r=>r.status==='Accepted'),maintenance};
   }
   async function readQueue(){
     const fields='userEnteredValue,formattedValue,note,textFormatRuns,userEnteredFormat(textFormat(link))';

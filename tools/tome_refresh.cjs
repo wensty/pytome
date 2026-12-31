@@ -74,7 +74,7 @@ function prepare(snapshot,schema) {
   entries.sort((a,b)=>Number(a[0].slice(3))-Number(b[0].slice(3)));
   const archive={settings,results:schema,entries,ledger,submissions,custom,home,ingredientPrices,masters,pilotSheets,
     methodSlots:snapshot.methodSlots,methodCaptions:snapshot.methodCaptions,recipeDates:snapshot.recipeDates,challenges:snapshot.challenges};
-  const update=acceptedUpdate(archive);
+  const update=acceptedUpdate({...archive,external:snapshot.external});
   for(const row of update.added) routes[row[0]]=update.expectedLinks.get(row[0])?.[0]||'';
   return {archive,update,routes,rates:home.map(r=>[literal(r[2]),literal(r[4])])};
 }
@@ -225,6 +225,11 @@ async function publish(client,apply,options) {
       throw Error('Check the published recipe '+row[0]);
   }
   for (const r of result.receipts) {
+    if(r.remote){
+      if(!after.external.some(t=>t.ticket===r.ticket&&t.revision===r.remote.revision&&t.status==='Filed'&&
+          t.pt===r.uid&&t.time===r.stamp))throw Error('Check Feishu filing receipt');
+      continue;
+    }
     const receipt=after.submissions[r.source-6];
     if (receipt?.[0]?.formattedValue!==r.ticket || receipt?.[1]?.formattedValue!==r.status || receipt[1].note!==r.stamp ||
         !after.entries.some(e=>e[0]===r.uid && e[1]===families.indexOf(r.tab) && e[2]===r.target))

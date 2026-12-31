@@ -29,7 +29,7 @@ jobs:
   update:
     if: github.ref == 'refs/heads/main' && github.repository == 'wensty/pytome'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
@@ -48,6 +48,7 @@ jobs:
         run: |
           node --test tests/tome-pilot.test.cjs tests/tome-submissions.test.cjs tests/tome-refresh.test.cjs
           python -m unittest discover -s tests -p 'test_tome_*.py'
+          python -m unittest discover -s tests -p 'test_feishu_*.py'
           python -m pytome.tome_refresh --schema > /dev/null
       - name: Report disconnected mode
         if: vars.TOME_REFRESH_MODE == '' || vars.TOME_REFRESH_MODE == 'off'
@@ -61,6 +62,7 @@ jobs:
       - name: Run the owner-authorized refresh
         if: vars.TOME_REFRESH_MODE == 'dry-run' || vars.TOME_REFRESH_MODE == 'apply'
         env:
+          TOME_FS_REVIEW: ${{ (vars.TOME_MIRROR_MODE == 'apply' || (vars.TOME_MIRROR_MODE == 'dry-run' && inputs.inspect)) && '1' || '0' }}
           TOME_REFRESH_MODE: ${{ vars.TOME_REFRESH_MODE }}
           TOME_PUBLISH: ${{ inputs.publish || false }}
           TOME_INSPECT: ${{ inputs.inspect || false }}
@@ -70,3 +72,16 @@ jobs:
           TOME_GOOGLE_REFRESH_TOKEN: ${{ secrets.TOME_GOOGLE_REFRESH_TOKEN }}
           TOME_SHEET_ID: ${{ secrets.TOME_SHEET_ID }}
         run: python tools/tome_actions.py
+      - name: Sync locked mirror submissions, owner receipts and published rows
+        if: (vars.TOME_REFRESH_MODE == 'dry-run' || vars.TOME_REFRESH_MODE == 'apply') && (vars.TOME_MIRROR_MODE == 'apply' || vars.TOME_MIRROR_MODE == 'dry-run')
+        env:
+          TOME_REFRESH_MODE: ${{ vars.TOME_MIRROR_MODE == 'apply' && vars.TOME_REFRESH_MODE || 'dry-run' }}
+          TOME_PUBLISH: ${{ inputs.publish || false }}
+          TOME_GOOGLE_CLIENT_ID: ${{ secrets.TOME_GOOGLE_CLIENT_ID }}
+          TOME_GOOGLE_CLIENT_SECRET: ${{ secrets.TOME_GOOGLE_CLIENT_SECRET }}
+          TOME_GOOGLE_REFRESH_TOKEN: ${{ secrets.TOME_GOOGLE_REFRESH_TOKEN }}
+          TOME_SHEET_ID: ${{ secrets.TOME_SHEET_ID }}
+          TOME_FEISHU_APP_ID: ${{ secrets.TOME_FEISHU_APP_ID }}
+          TOME_FEISHU_APP_SECRET: ${{ secrets.TOME_FEISHU_APP_SECRET }}
+          TOME_FEISHU_MIRROR: ${{ secrets.TOME_FEISHU_MIRROR }}
+        run: python -m tools.feishu_sync
