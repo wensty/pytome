@@ -30,10 +30,10 @@ const incompatible=(a,b)=>a.some((v,i)=>v&&b[i]&&v!==b[i]);
 // A legacy row can document a different route with the same challenge codes.
 // Compare the actual recorded sources, independently of column order.
 const sourceKey=urls=>JSON.stringify([...new Set((urls??[]).filter(Boolean))].sort());
-function register(ledger,groups,key,record,challenges,sources){
+function register(ledger,groups,key,record,challenges,sources,keepAll=false){
   const siblings=groups.get(key)??[];
   const codes=actionCodes(challenges?.[record.uid]);
-  for(const prev of siblings){
+  if(!keepAll)for(const prev of siblings){
     if(sources&&sourceKey(sources[record.uid])!==sourceKey(sources[prev.uid]))continue;
     if(!incompatible(codes,actionCodes(challenges?.[prev.uid])))
       throw Error('Duplicate master recipe '+record.uid);

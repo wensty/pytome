@@ -48,7 +48,8 @@ function prepare(snapshot,schema) {
     'Magic Earth Death Earth Water Water Death Air Life Fire Water Earth Explosion Fire Magic Life '+
     'Explosion Explosion Air Fire Magic Water Air Air Magic Magic Death').split(' ');
   const settings={order,salts,sheetId:snapshot.book,meta:{},elements,review:!!snapshot.review,
-    namedChallenges:!!snapshot.namedChallenges,frontChallenges:!!snapshot.frontChallenges,indexed:!!snapshot.sourceIndex};
+    namedChallenges:!!snapshot.namedChallenges,frontChallenges:!!snapshot.frontChallenges,
+    indexed:!!(snapshot.sourceIndex||snapshot.directSources),directSources:!!snapshot.directSources};
   if(snapshot.headers?.some(row=>!same(row,[...schema.herbs,...salts,...schema.effects]))||
      home.some((row,i)=>row[1]?.formattedValue && row[1].formattedValue!==salts[i]))
     throw Error('Check ingredient, salt and effect headers');
@@ -64,7 +65,8 @@ function prepare(snapshot,schema) {
     if (!tab || b<0 || !Number.isInteger(row) || row<5 || row>masters[tab].rowCount ||
         !/^PT-\d+$/.test(uid)) throw Error('Check the master layout');
     const key=[b,vector(tiers),vector(herbs),vector(grains)].join('|');
-    register(ledger,groups,key,{uid,tab,row},snapshot.challenges,snapshot.review?snapshot.methodSlots:undefined);
+    register(ledger,groups,key,{uid,tab,row},snapshot.challenges,snapshot.review?snapshot.methodSlots:undefined,
+      settings.directSources);
     masters[tab].ids[row-1]=uid;
     masters[tab].lastUsedRow=Math.max(masters[tab].lastUsedRow,row);
     entries.push([uid,tab,row,code,[],b,tiers,herbs,grains,eq,gold]);
@@ -84,6 +86,7 @@ function plan(snapshot,{audit=false,regroup=false,schema=python(),compute=python
   for (const r of receipts) counts[r.status]=(counts[r.status]||0)+1;
   const summary={library:archive.entries.length,accepted:receipts.length,...counts,
     byLibrary:families.map(f=>added.filter(r=>r[1]===f).length),recalculated:false};
+  if(update.deferredSources)summary.deferredSources=update.deferredSources;
   for (const [i,n] of summary.byLibrary.entries()) if(n) {
     const tab=families[i], size=archive.entries.filter(r=>r[1]===tab).length+n;
     requests.push({updateCells:{range:{sheetId:sheetId(tab),startRowIndex:0,endRowIndex:1,

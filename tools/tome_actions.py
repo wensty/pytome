@@ -87,6 +87,8 @@ def run_job(env, get, post, launch=subprocess.run):
                f"Filed {int(summary.get('Filed', 0))} · Duplicate {int(summary.get('Duplicate', 0))}")
     if "additionalSources" in summary:
         message += f" · Additional sources {int(summary['additionalSources'])}"
+    if summary.get("deferredSources"):
+        message += f" · Held for review (multiple links of one type) {int(summary['deferredSources'])}"
     if summary.get("recalculated"):
         counts = summary.get("changed", {})
         solver = "rerun" if summary.get("reranSolver") else "reused"

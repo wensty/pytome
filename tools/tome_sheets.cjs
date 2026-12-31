@@ -140,6 +140,18 @@ function* masterBatches(sizes,indexed=false,review=false) {
   if(batch.length)yield batch;
 }
 
+// The compact M/N/O layout survives retirement of the auxiliary index.
+// Never infer retirement from a failed range request or a renamed tab.
+function directLayout(metadata,book,jumps) {
+  if(metadata?.spreadsheetId!==book || !metadata.sheets?.length)throw Error('Incomplete tab list');
+  const pages=metadata.sheets.map(s=>s.properties);
+  if(!pages.some(s=>s.sheetId===baseId+17&&s.title===name(17)))throw Error('Missing library');
+  const indexes=pages.filter(s=>s.sheetId===indexId||s.title===indexTitle);
+  if(indexes.length===1&&indexes[0].sheetId===indexId&&indexes[0].title===indexTitle)return false;
+  if(indexes.length||Object.keys(jumps).length)throw Error('Unresolved source index links or tab');
+  return true;
+}
+
 function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
   if(!/^[\w-]{25,100}$/.test(book||'')||!token)throw Error('Set TOME_SHEET_ID and TOME_ACCESS_TOKEN');
   const url='https://sheets.googleapis.com/v4/spreadsheets/'+book;
@@ -265,7 +277,9 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
       }
     }
     let sourceIndex;
-    if(indexed){
+    const directSources=indexed && review &&
+      directLayout(await call('?fields=spreadsheetId,sheets(properties(sheetId,title))'),book,jumps);
+    if(indexed&&!directSources){
       const sheets=await get([ref(22,'A:BP')],'userEnteredValue,hyperlink,note',true);
       sourceIndex=readIndex(sheets[0],region(sheets,22,1,1),methodSlots,jumps,book);
     }
@@ -275,7 +289,7 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
     }
     const ingredientPrices=homePrices(priceData,headers[0].slice(0,58));
     return {book,submissions,custom,pilotSheets,home,order:effects,entries,routes,methodSlots,methodCaptions,recipeDates,challenges,frontChallenges,review,namedChallenges,sizes,headers,ingredientPrices,sourceIndex,jumps,
-      axes:{rows:axesRows.map(names),cols:names(axesCols[0])},ss:skirtColumns(ss[0],headers[0]),incumbents,publishedSalts};
+      directSources,axes:{rows:axesRows.map(names),cols:names(axesCols[0])},ss:skirtColumns(ss[0],headers[0]),incumbents,publishedSalts};
   }
   async function checkTargets(plan,after=false){
     const checks=plan.delta?.checks||[],actual=new Map();
@@ -350,4 +364,4 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
   }
   return {read,readLinks,checkTargets,write,poll:async()=>(await pollQueue()).accepted,pollQueue,readQueue,stats};
 }
-module.exports={sheetsClient,verifyTargets,tabNames,homePrices,skirtColumns,rankingIds,saltSlots,masterBatches};
+module.exports={sheetsClient,verifyTargets,tabNames,homePrices,skirtColumns,rankingIds,saltSlots,masterBatches,directLayout};

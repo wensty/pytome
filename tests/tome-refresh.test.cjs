@@ -28,6 +28,55 @@ function fixture(){
   return simulate(b,[id]);
 }
 const options={schema,compute:()=>assert.fail('Unnecessary solve')};
+test('direct layout preserves exact duplicates as adjacent PT candidates, even on reread',()=>{
+  const a=fixture(),route='https://potionous.app/plotter?data=same';
+  const flags=['CaH','H','W','A','Du','N',''];
+  Object.assign(a,{review:true,frontChallenges:true,directSources:true,
+    methodSlots:{'PT-00010':[route,'']},challenges:{'PT-00010':flags}});
+  a.submissions[1][11]=v(route);
+  const {update,archive}=prepare(a,schema);
+  assert.deepEqual(update.receipts.map(r=>[r.status,r.uid]),[['Filed','PT-00011']]);
+  assert.equal(require('../tools/tome_methods.cjs').costInputs(archive.entries,update.added).added.length,0);
+  const paints=require('../tools/tome_comparison.cjs').comparisonRequests(
+    archive.entries,update.added,update.expectedSlots,schema.herbs);
+  assert.equal(paints.length,2);
+  assert.deepEqual(paints[0].updateCells.rows[0].values[0],paints[1].updateCells.rows[0].values[0]);
+  a.entries.push(['PT-00011',0,6,...a.entries[0].slice(3)]);
+  a.sizes[0]=6;
+  a.methodSlots['PT-00011']=[route,''];
+  a.challenges['PT-00011']=flags;
+  a.submissions[1][1]=v('Filed');
+  const after=prepare(a,schema);
+  assert.equal(after.archive.entries.length,2);
+  assert.equal(after.update.receipts.length,0);
+});
+test('direct sources keep the compact layout and reject orphaned jumps',()=>{
+  const {directLayout}=require('../tools/tome_sheets.cjs');
+  const metadata={spreadsheetId:'test',sheets:[{properties:{sheetId:baseId+17,title:tabNames[17]}}]};
+  assert.equal(directLayout(metadata,'test',{}),true);
+  assert.throws(()=>directLayout(metadata,'test',{orphan:{}}),/Unresolved/);
+  metadata.sheets.push({properties:{sheetId:baseId+22,title:tabNames[22]}});
+  assert.equal(directLayout(metadata,'test',{}),false);
+  metadata.sheets[1].properties.title='Renamed';
+  assert.throws(()=>directLayout(metadata,'test',{}),/Unresolved/);
+  const a=fixture(),route='https://potionous.app/plotter?data=one',media='https://b23.tv/example';
+  Object.assign(a,{review:true,frontChallenges:true,directSources:true,
+    methodSlots:{'PT-00010':['','']},challenges:{'PT-00010':['CaH','H','W','A','Du','N','']}});
+  a.submissions[1][11]=v(route);
+  a.submissions[1][3]=v(media);
+  const update=prepare(a,schema).update;
+  assert.deepEqual(update.expectedSlots.get('PT-00011'),[route,media]);
+  assert.ok(update.requests.some(r=>r.updateCells?.start?.columnIndex===26));
+  for(const extra of [route+'2',media+'\nhttps://b23.tv/other']){
+    a.submissions[1][3]=v(extra);
+    const before=structuredClone(a);
+    const held=plan(a,options);
+    assert.equal(held.summary.deferredSources,1);
+    assert.equal(held.requests.length,0);
+    assert.equal(held.receipts.length,0);
+    assert.deepEqual(a,before);
+  }
+});
 test('an indexed duplicate adds a guest-readable link and is idempotent on re-read',()=>{
   const {readIndex,indexId,headings}=require('../tools/tome_source_index.cjs');
   const snap=fixture(),uid='PT-00010',first='https://potionous.app/plotter?data=old';

@@ -1,7 +1,7 @@
 // Prepare one Sheets batch from a fresh snapshot. This module has no credentials.
 const {families, masterPlan, publishRows, methodCell, methodColumns, dateColumn, sheetId} = require('./tome_master.cjs');
 const {actionCodes,methodLookup}=require('./tome_methods.cjs');
-const {addSource,sourceLabels}=require('./tome_sources.cjs');
+const {addSource,sourceLabels,isPlotter}=require('./tome_sources.cjs');
 
 const {tomeChallenges_,tomeRuleCode_,tomeRuleName_}=require('./tome_challenges.cjs');
 const {customName}=require('./tome_names.cjs');
@@ -129,6 +129,7 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
                          ingredientPrices, masters, pilotSheets, methodSlots, methodCaptions, recipeDates={}, challenges}) {
   const requests = [], added = [], receipts = [], links = {}, methods = {}, next = {...ledger};
   const expectedLinks=new Map(), slotUpdates=new Map(), otherNames=new Map();
+  let deferredSources=0;
   const expectedDates=new Map(),newTitles=new Map();
   const indexed=!!settings.indexed,offset=indexed?5:0,front=!!settings.frontChallenges,review=!!settings.review;
   const methodsByInput=methodLookup(ledger,challenges,methodSlots,slotUpdates,review);
@@ -240,10 +241,18 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
     const family = tiers.length===1 ? 'Single' : code ? 'Legendary' : 'Other';
     const key = [base,fx,vectorKey(herbs),vectorKey(salts)].join('|');
     const plot=instructionUrls(row[11]), extra=instructionUrls(row[3]);
-    if(plot.length>1)fail('Keep one Plotter URL in L and put the others in Method');
     const incoming=[...new Set([...plot,...extra])];
+    // Do not allocate a PT, stamp a receipt or discard extra evidence. Reviewers
+    // can split the locked ticket; unrelated approvals can still be published.
+    if(settings.directSources && new Set(incoming.map(isPlotter)).size<incoming.length){
+      deferredSources++;
+      continue;
+    }
+    if(plot.length>1)fail('Keep one Plotter URL in L and put the others in Method');
     const codes=actionCodes(review?reviewCodes(row):Array.from({length:6},(_,i)=>literal(row[14+i])));
-    const prior=methodsByInput.select(key,codes,incoming,fail);
+    // Direct-source libraries keep every locked approval. The physical-key
+    // comparison paints related PT rows; only the cost solver collapses twins.
+    const prior=settings.directSources ? undefined : methodsByInput.select(key,codes,incoming,fail);
     const tab=prior?.tab || (name?'Other':family);
     const destination = prior || {
       tab,row:++ends[tab],uid:'PT-'+String(++serial).padStart(5,'0')
@@ -348,7 +357,7 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
     requests.push({updateCells:{range:cells(submissionId,source,2),fields:'userEnteredValue',
       rows:[{values:[{userEnteredValue:{stringValue:status}}]}]}});
   }
-  return {requests,added,receipts,links,methods,expectedLinks,expectedSlots:slotUpdates,expectedDates,newTitles,otherNames,ledger:next};
+  return {requests,added,receipts,links,methods,expectedLinks,expectedSlots:slotUpdates,expectedDates,newTitles,otherNames,ledger:next,deferredSources};
 }
 
 module.exports = {acceptedUpdate,amountRule,quickChoices,newEntryFormula};
