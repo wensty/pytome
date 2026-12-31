@@ -497,6 +497,65 @@ test('transient read failures back off, with no replay of writes or denied reads
   assert.deepEqual(limited.stats,{reads:7,writes:0,retries:6});
 });
 
+test('frozen comparison columns preserve source-specific PTs and shift every filing field',()=>{
+  const {costInputs}=require('../tools/tome_methods.cjs');
+  const {masterBatches}=require('../tools/tome_sheets.cjs');
+  assert.match([...masterBatches([5],true,true)][0][0].range,/A5:EA5/);
+  const a=fixture(),old='PT-00010',next='PT-00011';
+  const first='https://potionous.app/plotter?data=first';
+  const second='https://beta.potionous.app/plotter?data=second';
+  const flags=['CaH','H','W','A','Du','N',''];
+  Object.assign(a,{review:true,frontChallenges:true,sourceIndex:{size:5,rows:[]},
+    methodSlots:{[old]:[first,'']},challenges:{[old]:flags}});
+  a.submissions[1][11]=v(second);
+  a.submissions[1][12]=v('2025-05-15');
+  a.submissions[1][14]=v('Cr'); // The actual ingredient determines the type.
+  const {update,archive}=prepare(a,schema);
+  assert.equal(update.receipts[0].status,'Filed');
+  assert.equal(costInputs(archive.entries,update.added).added.length,0);
+  const writes=update.requests.map(r=>r.updateCells).filter(Boolean);
+  const at=c=>writes.find(r=>(r.start?.columnIndex??r.range?.startColumnIndex)===c).rows[0].values;
+  assert.equal(at(1).length,1);
+  assert.equal(at(5).length,7);
+  assert.equal(at(12)[0].userEnteredFormat.textFormat.link.uri,second);
+  assert.ok(at(13)[0].userEnteredValue.numberValue>0);
+  assert.equal(at(14).length,1);
+  assert.equal(at(15).length,3);
+  assert.equal(at(26).length,104);
+  assert.deepEqual(at(19).map(v=>v.userEnteredValue.stringValue),['CaH','-','-','-','Du','-']);
+  const amount=update.requests.find(r=>r.repeatCell?.range.startColumnIndex===18);
+  assert.match(amount.repeatCell.cell.userEnteredValue.formulaValue,/AA6:CF6.*CK6.*"H","-"/);
+  const {comparisonRequests}=require('../tools/tome_comparison.cjs');
+  const colors=comparisonRequests(archive.entries,update.added,update.expectedSlots,schema.herbs);
+  assert.deepEqual(colors.map(r=>r.updateCells.rows[0].values.length),[1,3]);
+  assert.ok(colors.every(r=>r.updateCells.start.columnIndex===2));
+  a.sizes[0]++;
+  a.entries.push([next,0,6,...a.entries[0].slice(3)]);
+  a.methodSlots[next]=[second,''];
+  a.challenges[next]=flags;
+  const again=prepare(a,schema).update;
+  assert.equal(again.receipts[0].uid,next);
+  assert.equal(again.receipts[0].status,'Duplicate');
+  a.methodSlots[next]=[first,''];
+  assert.throws(()=>prepare(a,schema),/Duplicate master/);
+});
+
+test('comparison flags separate ingredients and three predictable salts without fetching links',()=>{
+  const {compare}=require('../tools/tome_comparison.cjs');
+  const {deflateSync}=require('node:zlib');
+  const {tomeChallenges_}=require('../tools/tome_challenges.cjs');
+  const route={plotItems:[{type:'add-ingredient',ingredientId:'windbloom'},
+    {type:'add-rotation-salt',salt:'moon',grains:14}]};
+  const encoded=Buffer.concat([Buffer.from([1]),deflateSync(JSON.stringify(route))]);
+  const u='https://beta.potionous.app/plotter?data='+encoded.toString('base64url');
+  assert.deepEqual(compare(u,['Windbloom'],[[0,1]],[[1,15]]),[false,true]);
+  assert.deepEqual(compare(u,['Windbloom'],[[0,2]],[[1,14],[4,1]]),[true,false]);
+  assert.equal(compare(u,['unknown'],[],[]),undefined);
+  assert.equal(compare(u+'&data=other',[],[],[]),undefined);
+  const kind=(...items)=>tomeChallenges_(Array.from({length:63},(_,i)=>Number(items.includes(i))),true).type;
+  assert.deepEqual([kind(0),kind(7),kind(0,7),kind(62)],['CaH','CaF','Ca','P']);
+});
+
 test('distinct brewing actions receive distinct adjacent IDs with one solver input',()=>{
   const {prepare}=require('../tools/tome_refresh.cjs');
   const {costInputs}=require('../tools/tome_methods.cjs');

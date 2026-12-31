@@ -124,13 +124,13 @@ function region(sheets,p,row,col) {
 
 // Share the last partial block of one master with the next. Bound the number
 // of wide rows per GET even when a master grows.
-function* masterBatches(sizes,indexed=false) {
+function* masterBatches(sizes,indexed=false,review=false) {
   const limit=320;
   let batch=[],space=limit;
   for(const [k,size] of sizes.entries()){
     for(let start=5;start<=size;){
       const count=Math.min(space,size-start+1);
-      batch.push({k,start,range:ref(17+k,'A'+start+(indexed?':DX':':EC')+(start+count-1))});
+      batch.push({k,start,range:ref(17+k,'A'+start+(review?':EA':indexed?':DX':':EC')+(start+count-1))});
       start+=count;
       space-=count;
       if(!space){yield batch;batch=[];space=limit;}
@@ -202,13 +202,14 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
     if(effects.length!==41||ranking.length!==41||ranking.some((r,i)=>r[0].formattedValue!==effects[i]))
       throw Error('Check effect order');
     const entries=[],sizes=[],routes={},methodSlots={},methodCaptions={},recipeDates={},headers=[],jumps={},challenges={};
-    const frontChallenges=at(17,1,1)[3][15]?.formattedValue==='Amount';
-    const indexed=at(17,1,1)[3][12]?.formattedValue==='Gold',offset=indexed?5:0;
+    const review=at(17,1,1)[3][18]?.formattedValue==='Amount';
+    const frontChallenges=review||at(17,1,1)[3][15]?.formattedValue==='Amount';
+    const indexed=at(17,1,1)[3][review?15:12]?.formattedValue==='Gold',offset=indexed?5:0;
     const columns=indexed?[10,12]:methodColumns;
-    // Normalize P:W to the original trailing challenge columns for reads.
+    // Normalize P:W or S:Z to the original trailing challenge columns for reads.
     // A response may omit empty trailing cells, including the spacer.
     const normalize=row=>frontChallenges?Array.from({length:128},(_,i)=>
-      row[i<15?i:i<120?i+8:i-105]??{}):row;
+      row[(review&&i>=2?3:0)+(i<15?i:i<120?i+8:i-105)]??{}):row;
     if(frontChallenges&&!indexed)throw Error('Unknown challenge layout');
     for (const k of families.keys()) {
       const p=k+17;
@@ -218,13 +219,13 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
       if(header[0]?.formattedValue!=='Recipe ID'||header[8]?.formattedValue!=='Base'||header[9]?.formattedValue!=='Plotter'||
          header[dateColumn-1]?.formattedValue!=='Date'||
          !(indexed?header[11]?.formattedValue==='Media'&&header[12]?.formattedValue==='Gold'&&
-           sh.properties.gridProperties.columnCount===128:
+           sh.properties.gridProperties.columnCount===(review?131:128):
            sourceHeaders.every((title,i)=>header[11+i]?.formattedValue===title)||
            (header[11]?.formattedValue==='Method'&&header[16]?.formattedValue==='Method 6'))||
          header[125-offset]?.formattedValue!=='Amount'||size<5||size>20000)throw Error('Check master header or capacity');
       sizes.push(size);
     }
-    for(const batch of masterBatches(sizes,indexed)){
+    for(const batch of masterBatches(sizes,indexed,review)){
       const data=await get(batch.map(b=>b.range),'userEnteredValue,hyperlink,note');
       for(const {k,start} of batch){
         const p=k+17,block=region(data,p,start,1);
@@ -232,13 +233,16 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
           const r=normalize(raw);
           const uid=value(r[0]);
           if(!uid){
-            const generated=amountRule(baseId+p,start+j,start+j,indexed,frontChallenges)[1].repeatCell.cell.userEnteredValue.formulaValue;
+            const generated=amountRule(baseId+p,start+j,start+j,indexed,frontChallenges,review)[1].repeatCell.cell.userEnteredValue.formulaValue;
             if(r.some((c,i)=>c.note || (value(c)!=null && !(i===125-offset&&value(c)===generated))))
               throw Error('Unregistered master row in '+name(p));
             continue;
           }
           if(!/^PT-\d+$/.test(uid)||Object.hasOwn(methodSlots,uid))throw Error('Invalid or duplicate master ID');
-          challenges[uid]=Array.from({length:7},(_,i)=>value(r[126-offset+i])??'');
+          challenges[uid]=Array.from({length:7},(_,i)=>{
+            const code=value(r[126-offset+i])??'';
+            return review&&(!code||code==='-')?['M','H','W','A','R','N',''][i]:code;
+          });
           // Null means occupied by a non-link, a note or a formula. Never overwrite it.
           const date=r[dateColumn-1];
           if(date?.userEnteredValue)recipeDates[uid]=date.userEnteredValue;
@@ -267,7 +271,7 @@ function sheetsClient(book,token,fetcher=fetch,sleep=ms=>new Promise(resolve=>se
       if(route&&/^https?:\/\//i.test(route))routes[uid]=route;
     }
     const ingredientPrices=homePrices(priceData,headers[0].slice(0,58));
-    return {book,submissions,custom,pilotSheets,home,order:effects,entries,routes,methodSlots,methodCaptions,recipeDates,challenges,frontChallenges,sizes,headers,ingredientPrices,sourceIndex,jumps,
+    return {book,submissions,custom,pilotSheets,home,order:effects,entries,routes,methodSlots,methodCaptions,recipeDates,challenges,frontChallenges,review,sizes,headers,ingredientPrices,sourceIndex,jumps,
       axes:{rows:axesRows.map(names),cols:names(axesCols[0])},ss:skirtColumns(ss[0],headers[0]),incumbents,publishedSalts};
   }
   async function checkTargets(plan,after=false){

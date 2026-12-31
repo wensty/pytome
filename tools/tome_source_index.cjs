@@ -76,7 +76,7 @@ const border={style:'SOLID',colorStyle:{rgbColor:rgb('B18F67')}};
 const grid=r=>({updateBorders:{range:r,top:border,bottom:border,left:border,right:border,
   innerHorizontal:border,innerVertical:border}});
 // Append columns for new links. Only a new category needs a new row in an existing PT block.
-function indexUpdates(book,index,records){
+function indexUpdates(book,index,records,review=false){
   const {rows,size,width=6}=index,requests=[],groups=new Map(),expected=[];
   for(const old of rows){
     if(!groups.has(old.uid))groups.set(old.uid,[]);
@@ -119,7 +119,7 @@ function indexUpdates(book,index,records){
       requests.push(dim('ROWS',at,at+diff-1,42),grid(range(at,1,at+diff-1,last)));
     }
     for(const [j,p] of order.entries()){
-      const old=existing[j],urls=lists[p],col=p?12:10;
+      const old=existing[j],urls=lists[p],col=(p?12:10)+(review?3:0);
       if(urls[0]!==slots[p]||old?.urls.some((u,k)=>urls[k]!==u))throw Error('Preserve existing index order');
       const url=anchor(book,indexId,'A'+(start+j)),label=jumpLabel(slots,p);
       const saved=jumps?.[uid+'#'+p];

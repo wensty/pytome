@@ -27,10 +27,14 @@ function actionCodes(codes){
   });
 }
 const incompatible=(a,b)=>a.some((v,i)=>v&&b[i]&&v!==b[i]);
-function register(ledger,groups,key,record,challenges){
+// A legacy row can document a different route with the same challenge codes.
+// Compare the actual recorded sources, independently of column order.
+const sourceKey=urls=>JSON.stringify([...new Set((urls??[]).filter(Boolean))].sort());
+function register(ledger,groups,key,record,challenges,sources){
   const siblings=groups.get(key)??[];
   const codes=actionCodes(challenges?.[record.uid]);
   for(const prev of siblings){
+    if(sources&&sourceKey(sources[record.uid])!==sourceKey(sources[prev.uid]))continue;
     if(!incompatible(codes,actionCodes(challenges?.[prev.uid])))
       throw Error('Duplicate master recipe '+record.uid);
   }
@@ -47,7 +51,7 @@ function plotKey(url){
   return data.length===1&&data[0]?'data:'+data[0].replace(/[.=]+$/,''):'url:'+url;
 }
 
-function methodLookup(ledger,challenges,methodSlots,updates){
+function methodLookup(ledger,challenges,methodSlots,updates,review=false){
   const groups=new Map(),known=new Map(),owners=new Map();
   function track(uid,urls){
     for(const url of urls){
@@ -69,6 +73,14 @@ function methodLookup(ledger,challenges,methodSlots,updates){
   function select(key,codes,urls,fail){
     const siblings=groups.get(key)??[];
     const matches=siblings.filter(r=>!incompatible(known.get(r.uid),codes));
+    if(review){
+      // Only exact submissions are duplicates. Never merge another contributor's
+      // route into a previously reviewed PT or change its recorded challenge.
+      const exact=matches.find(r=>sourceKey(updates.get(r.uid)??methodSlots?.[r.uid])===sourceKey(urls));
+      if(exact)return exact;
+      if(urls.map(plotKey).some(p=>p&&owners.has(p)))fail('Check Plotter ownership and challenge codes');
+      return undefined;
+    }
     const plots=urls.map(plotKey).filter(Boolean);
     const assigned=new Set(plots.flatMap(p=>[...(owners.get(p)??[])]));
     if(assigned.size){

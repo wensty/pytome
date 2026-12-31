@@ -17,16 +17,16 @@ const cells = (id,r,c,last=c) => ({
 
 // Only a positive Philosopher's Salt amount confirms a zero-ingredient recipe.
 // Other salts don't change the classification. Empty tickets remain unmarked.
-function amountRule(sheetId,first,last,indexed=false,front=false) {
+function amountRule(sheetId,first,last,indexed=false,front=false,review=false) {
   const submission=sheetId===submissionId;
   const compact=indexed&&!submission;
-  const column=submission?14:front?16:compact?121:126, start=front?'X':compact?'P':'U', end=front?'CC':compact?'BU':'BZ';
+  const column=submission?14:review?19:front?16:compact?121:126, start=review?'AA':front?'X':compact?'P':'U', end=review?'CF':front?'CC':compact?'BU':'BZ';
   const inputs=start+first+':'+end+first;
-  const philo=(front?'CH':compact?'BZ':'CE')+first;
+  const philo=(review?'CK':front?'CH':compact?'BZ':'CE')+first;
   const range={...cells(sheetId,first,column),endRowIndex:last};
   const zero='IF(COUNTIF('+philo+',">0")=1,"Z","")';
   const single='IF(MAX('+inputs+')=1,"B","L")';
-  const formulaValue='=IF(COUNTIF('+inputs+',">0")=0,'+zero+',IF(COUNTIF('+inputs+',">0")=1,'+single+',IF(MAX('+inputs+')=1,"H","A")))';
+  const formulaValue='=IF(COUNTIF('+inputs+',">0")=0,'+zero+',IF(COUNTIF('+inputs+',">0")=1,'+single+',IF(MAX('+inputs+')=1,"H","'+(review?'-':'A')+'")))';
   return [
     {setDataValidation:{range}},
     {repeatCell:{range,cell:{userEnteredValue:{formulaValue}},fields:'userEnteredValue'}}
@@ -112,13 +112,24 @@ function recipeDay(value,fail) {
 
 // submissions, custom and home are arrays of CellData[] starting at A6, A6
 // and A13. The ledger uses the same sparse game IDs as master_catalog.identity.
+const defaults=['M','H','W','A','R','N'];
+function reviewCodes(row){
+  const {type,salt}=tomeChallenges_(Array.from({length:63},(_,i)=>Number(literal(row[20+i]))),true);
+  return defaults.map((fallback,i)=>{
+    if(i===0)return type;
+    if(i===4)return salt;
+    const value=literal(row[14+i]);
+    return !value||value==='-'?fallback:value;
+  });
+}
+
 function acceptedUpdate({settings, results, entries, ledger, submissions, custom, home,
                          ingredientPrices, masters, pilotSheets, methodSlots, methodCaptions, recipeDates={}, challenges}) {
   const requests = [], added = [], receipts = [], links = {}, methods = {}, next = {...ledger};
   const expectedLinks=new Map(), slotUpdates=new Map(), otherNames=new Map();
   const expectedDates=new Map(),newTitles=new Map();
-  const indexed=!!settings.indexed,offset=indexed?5:0,front=!!settings.frontChallenges;
-  const methodsByInput=methodLookup(ledger,challenges,methodSlots,slotUpdates);
+  const indexed=!!settings.indexed,offset=indexed?5:0,front=!!settings.frontChallenges,review=!!settings.review;
+  const methodsByInput=methodLookup(ledger,challenges,methodSlots,slotUpdates,review);
   const ids = new Set(), positions = new Set(), ends = {Single:4, Legendary:4, Other:4};
   let serial = 0;
   for (const {uid,tab,row} of Object.values(ledger)) {
@@ -229,7 +240,7 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
     const plot=instructionUrls(row[11]), extra=instructionUrls(row[3]);
     if(plot.length>1)fail('Keep one Plotter URL in L and put the others in Method');
     const incoming=[...new Set([...plot,...extra])];
-    const codes=actionCodes(Array.from({length:6},(_,i)=>literal(row[14+i])));
+    const codes=actionCodes(review?reviewCodes(row):Array.from({length:6},(_,i)=>literal(row[14+i])));
     const prior=methodsByInput.select(key,codes,incoming,fail);
     const tab=prior?.tab || (name?'Other':family);
     const destination = prior || {
@@ -279,7 +290,7 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
     slots.forEach((url,i)=>{
       if(!url||(indexed&&i>=2))return;
       if(old[i]!=='' && (labels[i]===before[i] || methodCaptions?.[uid]?.[i]!==before[i]))return;
-      requests.push({updateCells:{range:cells(sheetId(tab),target,methodColumns[i]),
+      requests.push({updateCells:{range:cells(sheetId(tab),target,methodColumns[i]+(review?3:0)),
         fields:'userEnteredValue,userEnteredFormat.textFormat',rows:[{values:[methodCell(url,labels[i])]}]}});
     });
   }
@@ -297,23 +308,27 @@ function acceptedUpdate({settings, results, entries, ledger, submissions, custom
       requests.push({updateDimensionProperties:{range:{sheetId:plan.id,dimension:'ROWS',
         startIndex:m.rowCount,endIndex:ends[tab]},properties:{pixelSize:40},fields:'pixelSize'}});
       for (const pasteType of ['PASTE_FORMAT','PASTE_DATA_VALIDATION'])
-        requests.push({copyPaste:{source:cells(plan.id,m.rowCount,1,133-offset),pasteType,
-          destination:{...cells(plan.id,m.rowCount+1,1,133-offset),endRowIndex:ends[tab]}}});
+        requests.push({copyPaste:{source:cells(plan.id,m.rowCount,1,133-offset+(review?3:0)),pasteType,
+          destination:{...cells(plan.id,m.rowCount+1,1,133-offset+(review?3:0)),endRowIndex:ends[tab]}}});
     }
     requests.push(...publishRows(plan,m.ids,{append:true}));
-    requests.push(...amountRule(plan.id,added.find(e=>e[1]===tab)[2],ends[tab],indexed,front));
+    requests.push(...amountRule(plan.id,added.find(e=>e[1]===tab)[2],ends[tab],indexed,front,review));
   }
   // Append rows first. One date write per PT ID, before the library is sorted.
   for(const [uid,day] of expectedDates){
     const {tab,target}=receipts.find(r=>r.uid===uid);
-    requests.push({updateCells:{range:cells(sheetId(tab),target,dateColumn),fields:'userEnteredValue',
+    requests.push({updateCells:{range:cells(sheetId(tab),target,dateColumn+(review?3:0)),fields:'userEnteredValue',
       rows:[{values:[{userEnteredValue:{numberValue:day}}]}]}});
   }
   for (const {ticket,source,target,tab,status} of receipts) {
-    // The remaining six codes are explicitly supplied by contributors.
-    if (status==='Filed') requests.push({copyPaste:{source:cells(submissionId,source,15,20),
+    if(review&&status==='Filed'){
+      const codes=reviewCodes(submissions[source-6]);
+      requests.push({updateCells:{range:cells(sheetId(tab),target,20,25),fields:'userEnteredValue',
+        rows:[{values:codes.map((v,i)=>({userEnteredValue:{stringValue:v===defaults[i]?'-':v}}))}]}});
+    }
+    if (!review&&status==='Filed') requests.push({copyPaste:{source:cells(submissionId,source,15,20),
       destination:cells(sheetId(tab),target,front?17:127-offset,front?22:132-offset),pasteType:'PASTE_VALUES'}});
-    if(status==='Filed'){
+    if(!review&&status==='Filed'){
       const inputs=submissions[source-6];
       const {type,salt}=tomeChallenges_(Array.from({length:63},(_,i)=>Number(literal(inputs[20+i]))));
       for(const [col,code] of [[15,type],[19,salt]]){

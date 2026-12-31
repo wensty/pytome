@@ -47,7 +47,7 @@ function prepare(snapshot,schema) {
   const elements=('Life Death Water Fire Earth Life Magic Explosion Water Air Earth Water Life Fire '+
     'Magic Earth Death Earth Water Water Death Air Life Fire Water Earth Explosion Fire Magic Life '+
     'Explosion Explosion Air Fire Magic Water Air Air Magic Magic Death').split(' ');
-  const settings={order,salts,sheetId:snapshot.book,meta:{},elements,frontChallenges:!!snapshot.frontChallenges,indexed:!!snapshot.sourceIndex};
+  const settings={order,salts,sheetId:snapshot.book,meta:{},elements,review:!!snapshot.review,frontChallenges:!!snapshot.frontChallenges,indexed:!!snapshot.sourceIndex};
   if(snapshot.headers?.some(row=>!same(row,[...schema.herbs,...salts,...schema.effects]))||
      home.some((row,i)=>row[1]?.formattedValue && row[1].formattedValue!==salts[i]))
     throw Error('Check ingredient, salt and effect headers');
@@ -63,7 +63,7 @@ function prepare(snapshot,schema) {
     if (!tab || b<0 || !Number.isInteger(row) || row<5 || row>masters[tab].rowCount ||
         !/^PT-\d+$/.test(uid)) throw Error('Check the master layout');
     const key=[b,vector(tiers),vector(herbs),vector(grains)].join('|');
-    register(ledger,groups,key,{uid,tab,row},snapshot.challenges);
+    register(ledger,groups,key,{uid,tab,row},snapshot.challenges,snapshot.review?snapshot.methodSlots:undefined);
     masters[tab].ids[row-1]=uid;
     masters[tab].lastUsedRow=Math.max(masters[tab].lastUsedRow,row);
     entries.push([uid,tab,row,code,[],b,tiers,herbs,grains,eq,gold]);
@@ -86,12 +86,16 @@ function plan(snapshot,{audit=false,regroup=false,schema=python(),compute=python
   for (const [i,n] of summary.byLibrary.entries()) if(n) {
     const tab=families[i], size=archive.entries.filter(r=>r[1]===tab).length+n;
     requests.push({updateCells:{range:{sheetId:sheetId(tab),startRowIndex:0,endRowIndex:1,
-      startColumnIndex:8,endColumnIndex:9},fields:'userEnteredValue',
+      startColumnIndex:snapshot.review?11:8,endColumnIndex:snapshot.review?12:9},fields:'userEnteredValue',
       rows:[{values:[{userEnteredValue:{stringValue:size.toLocaleString('en-US')+(size===1?' recipe':' recipes')}}]}]}});
   }
   const entries=archive.entries.concat(added);
+  if(snapshot.review&&added.length){
+    const {comparisonRequests}=require('./tome_comparison.cjs');
+    requests.push(...comparisonRequests(archive.entries,added,update.expectedSlots,schema.herbs));
+  }
   const tabs=new Set(regroup?['Single','Legendary']:added.map(e=>e[1]));
-  const layout=organize(entries,schema.effects,snapshot.order,tabs,snapshot.frontChallenges?127:snapshot.sourceIndex?119:124);
+  const layout=organize(entries,schema.effects,snapshot.order,tabs,snapshot.review?130:snapshot.frontChallenges?127:snapshot.sourceIndex?119:124);
   const relocated=entries.map(e=>{
     const target=layout.positions.get(e[0]);
     if(!target)return e;
@@ -108,7 +112,7 @@ function plan(snapshot,{audit=false,regroup=false,schema=python(),compute=python
       if(slots?.length>2)records.set(uid,{uid,tab,row,slots,base:maps[base],
         title:update.newTitles.get(uid)??titles.get(uid),jumps:snapshot.jumps});
     }
-    const changes=indexUpdates(snapshot.book,snapshot.sourceIndex,records);
+    const changes=indexUpdates(snapshot.book,snapshot.sourceIndex,records,snapshot.review);
     requests.push(...changes.requests);
     expectedIndex=changes.expected;
     summary.additionalSources=expectedIndex.reduce((n,r)=>n+r.urls.length-1,0);
