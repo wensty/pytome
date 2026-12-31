@@ -12,6 +12,7 @@ import zlib
 from urllib.parse import urlsplit
 
 from . import build_mirror as x
+from .feishu_check import LIVE_NAMES
 from .feishu_form import cell_url, formula
 from .feishu_import_zh import content, OLD, SALTS
 from .feishu_pilot import column, rows
@@ -205,7 +206,7 @@ def write_changes(api,ids,changes,grid):
             for j,c in enumerate(flags,3):
                 a=f'{column(j)}{n}'
                 styles.append({'ranges':[f'{sid}!{a}:{a}'],'style':{'backColor':c}})
-            styles.append({'ranges':[f'{sid}!N{n}:N{n}'],'style':{'formatter':'yyyy-mm-dd'}})
+            styles.append({'ranges':[f'{sid}!N{n}:N{n}'],'style':{'formatter':'yyyy-MM-dd'}})
     for sid,length in new_rows.items():
         api.send('Extend library','POST','dimension_range',
                  {'dimension':{'sheetId':sid,'majorDimension':'ROWS','length':length}})
@@ -225,7 +226,8 @@ def write_changes(api,ids,changes,grid):
 def refresh(api,google,source,apply):
     pages=api.sheets()
     grid={p['sheet_id']:p['grid_properties'] for p in pages}
-    by_name={v:k for k,v in inventory(pages).items()}
+    by_name={LIVE_NAMES.get(v,v):k for k,v in inventory(pages).items()}
+    require(len(by_name)==len(pages),'Ambiguous tab names')
     ids={r:by_name[t] for r,t in NAMES.items()}
     raw=[r[17] for r in google.read() if r[17]]
     prior=unpack(raw) if raw else {}

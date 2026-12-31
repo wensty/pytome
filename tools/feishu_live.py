@@ -2,6 +2,7 @@
 from dataclasses import replace
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 from secrets import token_hex
 import time
@@ -228,8 +229,14 @@ class Live(Worker):
 
 def serve():
     from .feishu_events import configuration,start_listener
-    state=json.loads(LOCAL_STATE.read_text('utf8'))
-    login=configuration()
+    if os.getenv('TOME_FEISHU_MIRROR'):
+        from .feishu_check import mirror_url
+        from .feishu_login import Login
+        state=json.loads(os.environ['TOME_FEISHU_MIRROR'])
+        login=Login(mirror_url(state['url']),os.environ['TOME_FEISHU_APP_ID'],os.environ['TOME_FEISHU_APP_SECRET'])
+    else:
+        state=json.loads(LOCAL_STATE.read_text('utf8'))
+        login=configuration()
     require(urlsplit(login.url).hostname==urlsplit(state['url']).hostname,'Different organization')
     login=replace(login,url=state['url'])
     api=FormSession(login,True)
@@ -251,4 +258,9 @@ def serve():
 
 
 if __name__=='__main__':
-    serve()
+    try:
+        serve()
+    except KeyboardInterrupt:
+        pass
+    except Exception as exc:
+        raise SystemExit('Listener stopped: '+type(exc).__name__) from None

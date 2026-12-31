@@ -22,6 +22,7 @@ else:
     from build_mirror import GUIDE_TITLES, MIRROR_TITLES, ZH_REQUIRED
 
 EXPECTED_TABS = frozenset(MIRROR_TITLES.values()).union(GUIDE_TITLES)
+LIVE_NAMES = {'制盐·材料':'制盐·材料（盐裙）', '制盐·金币':'制盐·金币（盐X）'}
 BASE = "https://open.feishu.cn/open-apis"
 TOKEN = re.compile(r"[a-zA-Z0-9_-]{8,128}")
 
@@ -222,6 +223,7 @@ def list_sheets(key, access, request=call):
 def inspect_tabs(link, pages):
     kind, _ = target(link)
     titles = {page.get("title") for page in pages if isinstance(page, dict)}
+    titles = {LIVE_NAMES.get(name,name) for name in titles}
     selected = parse_qs(urlsplit(link.strip()).query).get("sheet", [])
     found = any(isinstance(p, dict) and p.get("sheet_id") == selected[0] for p in pages) if selected else None
     required = ZH_REQUIRED if '配方投稿' in titles else EXPECTED_TABS

@@ -43,7 +43,7 @@ GUIDE_TITLES = ("镜像指南", "图标对照")
 ZH_TITLES = dict(zip(
     [MIRROR_TITLES[n] for n in TABS.values()] + list(GUIDE_TITLES),
     ['主页', '使用指南', '单效果配方', '传奇配方', '自定义配方', '信源索引',
-     '配方投稿', '效果编辑', '无盐单材料', '制盐·材料', '制盐·金币',
+     '配方投稿', '效果编辑', '无盐单材料', '制盐·材料（盐裙）', '制盐·金币（盐X）',
      *(f'{kind}·{rule}·{metric}' for kind in ('三级', '炼金机')
        for rule in ('常规', '无盐', '每种限一') for metric in ('材料', '金币')),
      *GUIDE_TITLES], strict=True))

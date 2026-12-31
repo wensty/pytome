@@ -12,9 +12,9 @@ HOME = {
     'For each salt, multiply its grain count by this rate. Add the ordinary ingredient count to get the ingredient equivalent.':
         '每种盐的粒数乘以对应的折算率，再加上普通材料的总份数，就是材料当量。',
     'Salty Skirt calculates how many grains one ingredient buys after accounting for all salt used in production.':
-        '「制盐·材料」会计入制盐过程中消耗的盐。这里显示整批制作时，每份材料当量能产多少粒盐。',
+        '「制盐·材料（盐裙）」会计入制盐过程中消耗的盐。这里显示整批制作时，每份材料当量能产多少粒盐。',
     'Salty X calculates yield per Lifeleaf’s worth of gold. Both yield columns report optimized batches. They do not set the preset rates.':
-        '「制盐·金币」按一片生命叶的价格折算产量。右侧两列展示整批优化后的产率，不会改变左侧的预设盐价。',
+        '「制盐·金币（盐X）」按一片生命叶的价格折算产量。右侧两列展示整批优化后的产率，不会改变左侧的预设盐价。',
     'With edit access, choose New entry on Submission. Check the ticket before typing. Drafts are shared, so anyone with edit access can change or withdraw an open draft. Use a recipe’s PT ID in the library for comments about that recipe.':
         '本版只供预览。开放投稿后，请先核对 FS 编号。有编辑权限的人都能修改或撤回未锁定的草稿。讨论已收录的配方时，请在配方库对应的 PT 编号上评论。',
 }
@@ -89,9 +89,9 @@ RANK = {
     'Square root of the sum of squared ingredient quantities.':
         '将每种普通材料的份数分别平方，求和后开平方。盐不计入。',
     'For a full batch, Salty Skirt minimizes ingredient use after pooling and rounding. The batch calculation also covers the cost of producing the salt it consumes.':
-        '制作整批时，请看「制盐·材料」。它会合并同种材料的用量再取整，计入制盐本身的消耗，选出最省材料的组合。',
+        '制作整批时，请看「制盐·材料（盐裙）」。它会合并同种材料的用量再取整，计入制盐本身的消耗，选出最省材料的组合。',
     'For a full batch, Salty X minimizes gold after pooling and rounding. The batch calculation also covers the cost of producing the salt it consumes.':
-        '制作整批时，请看「制盐·金币」。它会合并同种材料的用量再取整，计入制盐本身的消耗，选出最省金币的组合。',
+        '制作整批时，请看「制盐·金币（盐X）」。它会合并同种材料的用量再取整，计入制盐本身的消耗，选出最省金币的组合。',
     'The stage row sums its own potions. Total also includes prerequisites. The final line combines the Philosopher’s Stone and Philosopher’s Salt orders, including prerequisites. The amounts are for individual brews.':
         '阶段行只统计本阶段的药剂，合计行包含前置阶段。末行汇总贤者之石和贤者之盐及其前置用量。各槽位按一瓶计算。',
     'The stage row sums its own potions. Total also includes prerequisites. Sun Salt slot 3 and Life Salt slot 2 are impossible without salt. Partial totals skip those slots. The amounts are for individual brews.':

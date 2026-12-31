@@ -27,6 +27,12 @@ def draft(status=READY, media=''):
 
 
 class HandoffTests(unittest.TestCase):
+    def test_salt_tab_aliases_are_not_missing_pages(self):
+        from tools.feishu_check import inspect_tabs, LIVE_NAMES, ZH_REQUIRED
+        names=(ZH_REQUIRED-set(LIVE_NAMES.values()))|set(LIVE_NAMES)
+        result=inspect_tabs('https://example.feishu.cn/wiki/abcdefgh',[{'title':n} for n in names])
+        self.assertEqual(result['missing'],[])
+
     def test_local_names_and_all_presets_round_trip(self):
         for key in catalog(EFFECTS):
             self.assertEqual(canonical(label(key)),key)
