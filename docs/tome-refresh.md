@@ -86,7 +86,7 @@ The second command simulates all Pending tickets against a snapshot with no actu
 
 ## GitHub Actions
 
-The [workflow](../.github/workflows/tome-refresh.yml) runs on `wensty/pytome` main at 00:37, 08:37 and 16:37 UTC, eight hours apart. GitHub may [delay scheduled jobs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule). The separate offline workbook preview has its own schedule. A concurrency group serializes automatic and manual runs.
+The [workflow](../.github/workflows/tome-refresh.yml) on `wensty/pytome` main is scheduled once a day at 00:37 UTC (08:37 Beijing time). GitHub may [delay scheduled jobs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule). The separate offline workbook preview has its own schedule. A concurrency group serializes automatic and manual runs.
 
 | Setting | Purpose |
 | --- | --- |
