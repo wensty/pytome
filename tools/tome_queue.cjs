@@ -23,10 +23,11 @@ function compactQueue(model, ids, pilotAccess, refill=true) {
   };
   const r=compact('r'), er=compact('er');
   const next=keep.map(t=>({...t,r:r.get(t.id),er:er.get(t.id)}));
-  let serial=Math.max(...tickets.map(t=>Number(t.id.slice(4))));
-  if (refill) for (let i=keep.length;i<tickets.length;i++) {
-    if (!Number.isSafeInteger(++serial)) throw Error('Ticket number overflow');
-    next.push({id:'SUB-'+String(serial).padStart(3,'0'),r:rows[i],er:pairs[i],open:true,locked:false,status:undefined});
+  // Reuse the expired ticket numbers in submission order. Each fresh pair
+  // must be reset even if its ID already occupied one or both tail rows.
+  if (refill) for (const {id} of removed) {
+    const i=next.length;
+    next.push({id,r:rows[i],er:pairs[i],open:true,locked:false,status:undefined});
   }
   const requests = [];
   function write(tab,r,c,values,fields='userEnteredValue,note') {
@@ -63,7 +64,7 @@ function compactQueue(model, ids, pilotAccess, refill=true) {
   }
   // Leave calculated cells and the hidden lookup tables anchored in place.
   // The two tabs can have different orders. Never infer one from the other.
-  const byId=new Map(tickets.map(t=>[t.id,t]));
+  const byId=new Map(keep.map(t=>[t.id,t]));
   for (const t of next) {
     const old=byId.get(t.id);
     if (old?.r!==t.r) {

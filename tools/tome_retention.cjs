@@ -66,7 +66,8 @@ function queuePlan(m,now) {
   }
   const {requests,next}=remove.size ? compactQueue(m,remove,pilotAccess_) : {requests:[],next:m.tickets};
   // A newly declined ticket can move during the same run. Stamp its destination.
-  const previous=new Map(m.tickets.map(t=>[t.id,t]));
+  // Only surviving drafts carry inputs, lock receipts and clocks forward.
+  const previous=new Map(m.tickets.filter(t=>!remove.has(t.id)).map(t=>[t.id,t]));
   const expected=next.map(t=>{
     const old=previous.get(t.id);
     if(notes.has(t.id)) requests.push(pilotCell_(t.r,2,'note',notes.get(t.id)));

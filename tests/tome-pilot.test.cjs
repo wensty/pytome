@@ -464,7 +464,8 @@ test('a single paired batch compacts expired and legacy tickets, preserving link
   assert.equal(batches.length,before+1);
   const m=model();
   assert.equal(m.tickets.length,100);
-  assert.deepEqual([...m.tickets.slice(-3)].map(t=>t.id),['SUB-101','SUB-102','SUB-103']);
+  assert.deepEqual([...m.tickets.slice(-3)].map(t=>t.id),['SUB-001','SUB-002','SUB-005']);
+  assert.deepEqual([...m.tickets.slice(-3)].map(t=>t.er),[200,202,204]);
   assert.equal(m.sub.display(6,1),'SUB-003');
   assert.deepEqual(m.sub.cell(6,4).textFormatRuns,rich);
   assert.equal(m.sub.cell(6,13).note,'Earlier brew');
@@ -477,6 +478,51 @@ test('a single paired batch compacts expired and legacy tickets, preserving link
   assert.equal(m.tickets.find(t=>t.id==='SUB-008').locked,true);
   assert.equal(m.tickets.at(-1).open,true);
   assert.equal((await maintainQueue(client,true,at(hold))).requests,0);
+});
+
+test('reuse resets both sheets when an expired ticket is already last, then starts a new clock',async()=>{
+  const {client,model,set,sub,fx,context:c}=queueFixture();
+  await maintainQueue(client,true,at(hold));
+  const last=model().tickets.at(-1);
+  assert.equal(last.id,'SUB-005');
+  const {r,er,id}=last;
+  set(sub,r,4,{...cell('old video'),textFormatRuns:[{startIndex:0,format:{link:{uri:'https://example.org'}}}]});
+  set(sub,r,5,'Wine');
+  set(sub,r,12,{...cell('Plotter'),userEnteredFormat:{textFormat:{link:{uri:url}}}});
+  set(sub,r,13,{userEnteredValue:{numberValue:43000},note:'old date'});
+  set(sub,r,16,'Whirl');
+  set(sub,r,83,{userEnteredValue:{numberValue:55}});
+  set(fx,er,2,'Healing III');
+  set(fx,er,3,'Healing');
+  set(fx,er,9,'2');
+  set(fx,er+1,2,'Old name');
+  set(sub,r,2,'Declined');
+  c.syncTomePilot();
+  // Use an isolated clock for the recycled tail. Other tickets stay live.
+  const now=at(hold);
+  sub.data[0].rowData[r-1].values[1].note=tomeClock_(id,'Declined',null,start).note;
+  assert.equal((await maintainQueue(client,true,now)).retired,1);
+  const m=model(),fresh=m.tickets.at(-1);
+  assert.deepEqual([fresh.id,fresh.r,fresh.er,fresh.open,fresh.locked],[id,r,er,true,false]);
+  assert.equal(m.fx.display(er,1),id);
+  assert.equal(m.sub.cell(r,1).note,undefined);
+  assert.equal(m.sub.cell(r,2).note,undefined);
+  assert.equal(m.sub.cell(r,2).userEnteredValue.formulaValue,'=IF(C'+r+'="Add effects","","Pending")');
+  for(const [tab,row,cols] of [[m.sub,r,[4,5,12,13,16,83]],[m.fx,er,[2,3,9]]]){
+    for(const col of cols){
+      const x=tab.cell(row,col);
+      assert.ok(!x.userEnteredValue && !x.textFormatRuns && !x.userEnteredFormat?.textFormat?.link && !x.note);
+    }
+  }
+  assert.equal(m.fx.cell(er+1,2).userEnteredValue.formulaValue,tomeNameFormula_(er));
+  assert.equal((await maintainQueue(client,true,now)).requests,0);
+  set(sub,r,5,'Water');
+  set(sub,r,2,'Declined');
+  c.syncTomePilot();
+  sub.data[0].rowData[r-1].values[1].note=undefined;
+  assert.equal((await maintainQueue(client,true,now)).started,1);
+  assert.equal(model().sub.cell(r,2).note,tomeClock_(id,'Declined',null,now).note);
+  assert.equal(model().sub.display(r,5),'Water');
 });
 
 test('a cleanup-only run skips the masters and aborts before stale or unprotected writes',async()=>{
