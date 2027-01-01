@@ -125,13 +125,15 @@ def write_cells(api, sid, row, changes):
         batch(api, [(sid, f'{column(c)}{row}:{column(c)}{row}', [[x]]) for c, x in changes.items()])
 
 
-def wipe(api, tabs, d):
+def wipe(api, tabs, d, *, clear_receipt=False):
     main, editor = tabs
     r, y = d.row, d.effect
+    areas = [(main,r,2,2),(main,r,4,5),(main,r,12,13),(main,r,16,18),
+             (main,r,20,83),(editor,y,2,3),(editor,y,9,49),(editor,y+1,2,2)]
+    if clear_receipt:
+        areas.append((main,r,84,85))
     batch(api, [(sid, f'{column(a)}{row}:{column(b)}{row}', [[None] * (b-a+1)])
-                for sid, row, a, b in [(main,r,2,2),(main,r,4,5),(main,r,12,13),
-                                       (main,r,16,18),(main,r,20,83),(editor,y,2,3),
-                                       (editor,y,9,49),(editor,y+1,2,2)]])
+                for sid, row, a, b in areas])
 
 
 class Worker:

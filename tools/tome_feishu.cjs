@@ -31,7 +31,8 @@ function reviews(sheets){
     });
     if(row.every(v=>!v))return [];
     const [ticket,status,pt]=row;
-    check(ticket==='FS-'+String(i+1).padStart(3,'0') &&
+    const slot=String(i+1).padStart(3,'0');
+    check((ticket==='FS-'+slot || ticket==='M-'+slot) &&
       /^[a-f0-9]{16,32}$/.test(row[13]) && hash([ticket,...row.slice(3,12),row[13],row[14]])===row[15]);
     if(status==='Filed'){
       check(/^PT-\d+$/.test(pt) && Number.isFinite(Date.parse(row[12])));

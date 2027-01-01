@@ -92,6 +92,8 @@ class Google:
                 values.append(v.get('stringValue',''))
             data.append(values+['']*(20-len(values)))
         require(data[0][0:2]==['Ticket','Review'] and data[0][15]=='Digest','Wrong review headers')
+        if data[0][18]=='Mirror board':
+            require(len(data)>1 and data[1][18], 'Missing mirror board configuration')
         return data[1:]+[['']*20 for _ in range(101-len(data))]
 
     def commit(self,req):
@@ -111,6 +113,9 @@ class Google:
 
 def sync_queue(live,google,write,now):
     queue=google.read()
+    if queue and len(queue[0])>18 and queue[0][18]:
+        from .feishu_board import sync_board
+        return sync_board(live,google,queue,write,now)
     totals=dict(requests=0,sent=0,returned=0,closed=0,retired=0,held=0)
     for i,d in enumerate(live.read().values()):
         row=queue[i][:17]
