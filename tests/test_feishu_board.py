@@ -1,5 +1,6 @@
 """Regression tests for the protected mirror queue. No remote access."""
 import json
+from contextlib import ExitStack
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from unittest import TestCase
@@ -50,8 +51,10 @@ class BoardTests(TestCase):
         def put(i,cells):
             self.board.saved[i] = b.plain(cells)
         self.board.put.side_effect = put
-        self.enterContext(patch.object(b,'Board',return_value=self.board))
-        self.release = self.enterContext(patch.object(b,'release'))
+        patches = ExitStack()
+        self.addCleanup(patches.close)
+        patches.enter_context(patch.object(b, 'Board', return_value=self.board))
+        self.release = patches.enter_context(patch.object(b, 'release'))
 
     def sync(self,hours=0,write=True):
         return sync_queue(self.live,self.g,write,self.when+timedelta(hours=hours))
