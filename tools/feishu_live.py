@@ -182,9 +182,17 @@ class Live(Worker):
             wipe(self.api,self.tabs,d)
         else:
             self.patch(d,{2:'草稿'})
-        after=self.read_one(d)
-        require(not after.status and (not clear or all(v=='' for v in inputs(after))),
-                'Check return before unlocking')
+        # The two tabs can briefly return different revisions after a batch.
+        # Re-read only. Never repeat a wipe or release an unconfirmed pair.
+        for delay in (0, 0.8, 1.6):
+            if delay:
+                time.sleep(delay)
+            after=self.read_one(d)
+            if not after.status and (all(v=='' for v in inputs(after)) if clear
+                                     else inputs(after)==inputs(d)):
+                break
+        else:
+            raise ProbeError('Check return before unlocking')
         self.patch(after,{84:None if clear else '请修改后重新提交',85:None})
         unlock(self.api,specs,entry['ids'])
 

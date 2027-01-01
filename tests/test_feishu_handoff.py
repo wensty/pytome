@@ -10,8 +10,8 @@ from tools.feishu_form import EFFECTS
 from tools.feishu_handoff import READY, Receipt, submission
 from tools.feishu_pilot import Draft, ticket_label
 from tools.feishu_sync import queue_row, sync_queue
-from tools.feishu_publish import manifest, pack, unpack, plan
-from tools.feishu_live import zh as label
+from tools.feishu_publish import manifest, pack, unpack, plan, write_changes
+from tools.feishu_live import Live, zh as label
 from tools.feishu_form import catalog
 from tools.feishu_labels import canonical
 from unittest.mock import Mock, patch
@@ -27,6 +27,43 @@ def draft(status=READY, media=''):
 
 
 class HandoffTests(unittest.TestCase):
+    def test_wide_master_row_uses_one_batch_of_bounded_ranges(self):
+        api = Mock()
+        expected = ['s!A5:B5', 's!F5:DA5', 's!DB5:DZ5']
+        api.send.return_value = {'responses':[{'updatedRange':r} for r in expected]}
+        cells = {i:i for i in (1,2,*range(6,131))}
+        cells[106] = None
+        write_changes(api, {17:'s'}, [(17,5,cells,[])],
+                      {'s':{'column_count':130,'row_count':5}})
+        api.send.assert_called_once()
+        blocks = api.send.call_args.args[3]['valueRanges']
+        self.assertEqual([b['range'] for b in blocks], expected)
+        self.assertEqual([len(b['values'][0]) for b in blocks], [2,100,25])
+        self.assertEqual([v for b in blocks for v in b['values'][0]], list(cells.values()))
+
+    def test_retirement_rechecks_both_tabs_without_repeating_the_wipe(self):
+        d = draft()
+        empty = replace(d, fields=(d.ticket,) + ('',)*82, levels=(d.ticket,) + ('',)*48)
+        live = Mock()
+        live.read_one.side_effect = [replace(empty, levels=d.levels), empty]
+        with patch('tools.feishu_live.wipe') as wipe, patch('tools.feishu_live.unlock') as unlock, \
+                patch('tools.feishu_live.time.sleep'):
+            Live.finish(live, d, {'ids':['1','2']}, clear=True)
+            wipe.assert_called_once_with(live.api, live.tabs, d)
+            live.patch.assert_called_once_with(empty, {84:None,85:None})
+            unlock.assert_called_once()
+
+    def test_failed_clear_or_changed_draft_keeps_locks(self):
+        for clear in (False, True):
+            live = Mock()
+            live.read_one.return_value = replace(draft(status=''), name='New input')
+            with patch('tools.feishu_live.wipe') as wipe, patch('tools.feishu_live.unlock') as unlock, \
+                    patch('tools.feishu_live.time.sleep'):
+                with self.assertRaises(ProbeError):
+                    Live.finish(live, draft(), {'ids':['1','2']}, clear=clear)
+                self.assertEqual(wipe.call_count, int(clear))
+                unlock.assert_not_called()
+
     def test_salt_tab_aliases_are_not_missing_pages(self):
         from tools.feishu_check import inspect_tabs, LIVE_NAMES, ZH_REQUIRED
         names=(ZH_REQUIRED-set(LIVE_NAMES.values()))|set(LIVE_NAMES)

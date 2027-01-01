@@ -162,9 +162,11 @@ def manifest(records,prior):
 
 
 def groups(values):
+    # Feishu validates each value range separately. A full F:DZ library
+    # block is 125 columns, and the API rejects 101 or more with 90202.
     block=[]
     for j in sorted(values):
-        if block and j!=block[-1]+1:
+        if len(block)==100 or (block and j!=block[-1]+1):
             yield block
             block=[]
         block.append(j)
