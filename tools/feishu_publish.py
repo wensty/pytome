@@ -50,7 +50,7 @@ def icon(ref):
     return formula(f"'图标对照'!$B${n-1}")
 
 
-def read_book(source):
+def read_book(source, layout=None):
     parts=x.load(source)
     paths=addresses(parts)
     strings=list(x.read(parts,'xl/sharedStrings.xml'))
@@ -63,6 +63,8 @@ def read_book(source):
     for role in ROLES:
         p=paths[role]
         sheet=x.read(parts,p)
+        if layout is not None:
+            layout.collect(role,sheet,strings,parts,p)
         rel={r.get('Id'):r.get('Target','') for r in x.read(parts,x.relpath(p))} if x.relpath(p) in parts else {}
         links={h.get('ref'):rel.get(h.get(x.R+'id'),'') for h in sheet.iter(x.M+'hyperlink') if not h.get('location')}
         locale_index=list(x.ZH_TITLES).index(x.MIRROR_TITLES[role])
@@ -255,12 +257,13 @@ def prepare_jumps(api,ids,changes,state,records,url):
                     if key in edits:
                         del edits[key][12]  # Split the value ranges around L. Null would clear it.
                     continue
-                # Also repair an old URL when a native source becomes available later.
+                # A URL label alone does not prove that the underlying PT row is correct.
+                library,r,_=state[pt]
+                target=cell_url(url,ids[library],'A'+str(r))
                 same=(isinstance(current,list) and len(current)==1 and isinstance(current[0],dict)
                       and current[0].get('type')=='url' and current[0].get('text')==pt
-                      and bool(current[0].get('link')) and not current[0].get('cellPosition'))
-                if same or key in edits:
-                    wanted[key]=(pt,same)
+                      and current[0].get('link')==target and not current[0].get('cellPosition'))
+                wanted[key]=(pt,same)
     copies=[]
     missing=[]
     for (p,n),(pt,same) in wanted.items():
@@ -275,6 +278,9 @@ def prepare_jumps(api,ids,changes,state,records,url):
             # Do not remove a working URL or claim it is a native link.
             target=cell_url(url,ids[library],'A'+str(r))
             if not same:
+                if (p,n) not in edits:
+                    edits[p,n]={}
+                    changes.append((p,n,edits[p,n],[]))
                 edits[p,n][12]=dict(type='url',text=pt,link=target)
             missing.append(f'{p}/L{n} {pt}')
     return copies,missing
@@ -387,9 +393,12 @@ def refresh(api,google,source,apply):
     ids={r:by_name[t] for r,t in NAMES.items()}
     raw=[r[17] for r in google.read() if r[17]]
     prior=unpack(raw) if raw else {}
-    records=read_book(source)
     from os import environ
     config=json.loads(environ['TOME_FEISHU_MIRROR'])
+    from . import feishu_catalog as catalog
+    catalog_config=environ.get('TOME_FEISHU_CATALOG')
+    layout=catalog.Layout() if catalog_config else None
+    records=read_book(source,layout)
     state=manifest(records,prior)
     if not prior:
         require(sha256(encode(state).encode()).hexdigest()==config['baseline'],'Unverified initial state')
@@ -408,19 +417,30 @@ def refresh(api,google,source,apply):
                     'Check destination PT order')
     check_ids(prior,True)
     copies,missing=prepare_jumps(api,ids,changes,state,records,config['url'].split('?')[0])
+    require(len(changes)<=400,'Review unusually large link repair')
     require(len(copies)<=100,'Review unusually large link repair')
+    base=None
+    if layout is not None:
+        desired=catalog.projection(records,state,NAMES,layout)
+        base=catalog.Catalogue(catalog.BaseClient(api,json.loads(catalog_config)),desired)
     for item in missing:
         print('No native PT source:',item)
     if apply:
+        if base is not None:
+            base.apply()
         if changes or copies:
             write_changes(api,ids,changes,grid)
             for source_cell,destination,pt in copies:
                 copy_jump(api,ids,state,source_cell,destination,pt)
             grid.update({p['sheet_id']:p['grid_properties'] for p in api.sheets()})
             check_ids(state,False)
+            verify=[]
+            remaining,_=prepare_jumps(api,ids,verify,state,records,config['url'].split('?')[0])
+            require(not verify and not remaining,'Unconfirmed PT links')
         if changes or not raw:
             chunks=pack(state)
             google.commit([update(i+5,17,[v]) for i,v in enumerate(chunks+['']*max(0,len(raw)-len(chunks)))])
             require(unpack([r[17] for r in google.read() if r[17]])==state,'Check baseline')
     return dict(PT=sum(1 for k in records if PT.fullmatch(k)),changedRows=len(changes),
-                nativeLinksPlanned=len(copies),nativeLinksNeeded=len(missing))
+                nativeLinksPlanned=len(copies),nativeLinksNeeded=len(missing),
+                **(base.stats() if base is not None else {}))
