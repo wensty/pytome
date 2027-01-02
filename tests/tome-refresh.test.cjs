@@ -4,6 +4,57 @@ const test=require('node:test');
 const {execute,plan,simulate,prepare}=require('../tools/tome_refresh.cjs');
 const {sheetsClient,verifyTargets,homePrices,skirtColumns,rankingIds,saltSlots,tabNames}=require('../tools/tome_sheets.cjs');
 const {baseId}=require('../tools/tome_results.cjs');
+
+test('stir precision counts distances with more than three decimals and distinct high tiers',()=>{
+  const {preciseStirs,difficult}=require('../tools/tome_comparison.cjs');
+  const {deflateSync}=require('node:zlib');
+  const url=(version,b)=>'https://beta.potionous.app/plotter?data='+Buffer.concat([Buffer.from([version]),deflateSync(b)]).toString('base64url');
+  const stir=distance=>({type:'stir-cauldron',distance});
+  const steps=[stir(1.001),stir(2.345),stir(0.0001),stir(0.123456),{type:'pour-solvent',distance:1.12345}];
+  for(const v of [0,1]){
+    const link=url(v,JSON.stringify(v?{plotItems:steps}:steps));
+    assert.equal(preciseStirs(link),2);
+    assert.equal(difficult(link,[[0,1],[1,2],[2,3]]),false);
+    assert.equal(difficult(link,[[0,1],[1,3]]),true);
+  }
+  assert.equal(difficult(url(0,JSON.stringify([stir(1.001)])),[]),false);
+  assert.equal(preciseStirs(url(0,JSON.stringify([stir(null)]))),undefined);
+  assert.equal(difficult('https://potionous.app/plotter?data=invalid',[]),false);
+  const bin=Buffer.from('0000000178000000057761746572000000000000000000000000000105010000000000000000','hex');
+  bin.writeDoubleBE(0.00001,bin.length-8);
+  assert.equal(preciseStirs(url(2,bin)),1);
+});
+
+test('fourth frozen check shifts the full library including the sixth effect and reserved column',()=>{
+  const {masterBatches}=require('../tools/tome_sheets.cjs');
+  assert.match([...masterBatches([5],true,true,true)][0][0].range,/A5:EB5/);
+  const a=fixture(),old='PT-00010';
+  const url='https://potionous.app/plotter?data=second';
+  Object.assign(a,{review:true,precision:true,frontChallenges:true,sourceIndex:{size:5,rows:[]},
+    methodSlots:{[old]:['https://potionous.app/plotter?data=first','']},
+    challenges:{[old]:['CaH','H','W','A','Du','N','']}});
+  a.submissions[1][11]=v(url);
+  a.submissions[1][12]=v('2025-05-15');
+  const {update,archive}=prepare(a,schema);
+  const writes=update.requests.map(r=>r.updateCells).filter(Boolean);
+  const at=c=>writes.find(r=>(r.start?.columnIndex??r.range?.startColumnIndex)===c).rows[0].values;
+  assert.equal(at(6).length,7);
+  assert.equal(at(13)[0].userEnteredFormat.textFormat.link.uri,url);
+  assert.ok(at(14)[0].userEnteredValue.numberValue>0);
+  assert.equal(at(15).length,1);
+  assert.equal(at(16).length,3);
+  assert.equal(at(27).length,104);
+  const amount=update.requests.find(r=>r.repeatCell?.range.startColumnIndex===19);
+  assert.match(amount.repeatCell.cell.userEnteredValue.formulaValue,/AB6:CG6.*CL6/);
+  const {comparisonRequests}=require('../tools/tome_comparison.cjs');
+  const colors=comparisonRequests(archive.entries,update.added,update.expectedSlots,schema.herbs,true);
+  assert.deepEqual(colors.map(r=>r.updateCells.rows[0].values.length),[1,4]);
+  const {resultFormat}=require('../tools/tome_results.cjs');
+  assert.equal(resultFormat(3,20,1119).numberFormat.pattern,'#,##0');
+  assert.equal(resultFormat(3,11,'Wine').backgroundColor.red,216/255);
+  assert.deepEqual(resultFormat(15,9,'Oil'),resultFormat(4,11,'Oil'));
+  assert.equal(resultFormat(3,12,'PT-01863'),undefined);
+});
 const {navigationLayout}=require('../tools/tome_navigation.cjs');
 const {anchor,lowlanderRuns}=require('../tools/tome_master.cjs');
 const {organize,rebaseLinks,verifyLinks}=require('../tools/tome_organize.cjs');

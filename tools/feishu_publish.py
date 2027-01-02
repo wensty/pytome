@@ -13,7 +13,8 @@ from urllib.parse import urlsplit
 
 from . import build_mirror as x
 from .feishu_check import LIVE_NAMES
-from .feishu_form import cell_url, formula
+from .feishu_form import cell_url, formula, range_code
+from . import feishu_check
 from .feishu_import_zh import content, OLD, SALTS
 from .feishu_pilot import column, rows
 from .feishu_trial import inventory, require
@@ -65,8 +66,16 @@ def read_book(source):
         rel={r.get('Id'):r.get('Target','') for r in x.read(parts,x.relpath(p))} if x.relpath(p) in parts else {}
         links={h.get('ref'):rel.get(h.get(x.R+'id'),'') for h in sheet.iter(x.M+'hyperlink') if not h.get('location')}
         locale_index=list(x.ZH_TITLES).index(x.MIRROR_TITLES[role])
+        precision=False
         for row in sheet.iter(x.M+'row'):
             n=int(row.get('r'))
+            if role in MASTERS and n==4:
+                header={x.address(c.get('r'))[0]:x.cell_text(c,strings) for c in row}
+                precision=header.get(20)=='Amount'
+                offset=int(precision)
+                require(all(header.get(j+offset)==label for j,label in
+                        [(12,'Base'),(13,'Plotter'),(14,'Date'),(15,'Media'),(19,'Amount')]),
+                        'Unknown recipe library layout')
             if n < (3 if role in (3,4) else 5):
                 continue
             cells={x.address(c.get('r'))[0]:c for c in row}
@@ -78,7 +87,7 @@ def read_book(source):
                 if not key:
                     continue
                 require(PT.fullmatch(key) and key not in records,'Duplicate or invalid PT')
-                flags=[color(cells[j]) if j in cells else '#F5E4C4' for j in (3,4,5)]
+                flags=[color(cells[j]) if j in cells else '#F5E4C4' for j in range(3,7 if precision else 6)]
                 require(all(re.fullmatch('#[A-Fa-f0-9]{6}',v) for v in flags),'Missing flag color')
                 cols=[1,2,*range(6,131)]
             elif role==0:
@@ -108,12 +117,14 @@ def read_book(source):
                     continue
             out={}
             for j in cols:
-                c=cells.get(j)
-                v=raw.get(j,'')
+                # Keep the original logical columns for translations and PT hashes.
+                physical=j+int(precision and j>=6)
+                c=cells.get(physical)
+                v=raw.get(physical,'')
                 ref=column(j)+str(n)
-                url=links.get(ref)
+                url=links.get(column(physical)+str(n))
                 f=c.findtext(x.M+'f','') if c is not None else ''
-                if role in MASTERS and 6<=j<=10 and f:
+                if role in MASTERS and 6<=j<=11 and f:
                     v=icon(f.removeprefix("'Normal III'!"))
                 elif url and (x.bilibili(url) or urlsplit(url).hostname in ('potionous.app','beta.potionous.app')):
                     require(url.startswith('https://') and not re.search(r'[\s"<>\\]',url),'Check route')
@@ -156,7 +167,9 @@ def manifest(records,prior):
     out={}
     for key,(role,n,values,flags) in records.items():
         pos=coords.get(key,(role,n))
-        digest=sha256(encode([values,flags]).encode()).hexdigest()[:32]
+        # An unlit fourth marker is equivalent to the old three-marker baseline.
+        key_flags=flags[:3] if flags[3:]==['#F5E4C4'] else flags
+        digest=sha256(encode([values,key_flags]).encode()).hexdigest()[:32]
         out[key]=[*pos,digest]
     return out
 
@@ -182,13 +195,136 @@ def plan(records,prior,ids,url):
             continue
         _,_,values,flags=records[k]
         cells=dict(values)
+        if len(flags)==4 and prior.get(k)==[role,n,sha256(encode([values,flags[:3]]).encode()).hexdigest()[:32]]:
+            cells={}  # A format-only backfill must not replace the PT row.
         for j,v in cells.items():
             if isinstance(v,dict) and 'jump' in v:
-                pt=v['jump']
-                t,r,_=state[pt]
-                cells[j]={'type':'url','text':pt,'link':cell_url(url,ids[t],'A'+str(r))}
+                require(j==12 and 2<=role<=15 and v['jump'] in state,'Invalid internal PT target')
         changes.append((role,n,cells,flags))
     return changes,state
+
+
+def native_pt(runs, ids, state):
+    if not isinstance(runs,list) or len(runs)!=1 or not isinstance(runs[0],dict):
+        return
+    current=runs[0]
+    pt=current.get('text')
+    if (current.get('type')!='url' or current.get('link') or not isinstance(pt,str)
+            or not PT.fullmatch(pt) or pt not in state):
+        return
+    library,r,_=state[pt]
+    if current.get('cellPosition')==dict(sheetId=ids[library],rangeId=range_code(f'A{r}')):
+        return pt
+
+
+def prepare_jumps(api,ids,changes,state,records,url):
+    """Resolve dynamic PT links against the actual mirror, including unchanged rows.
+
+    The Google manifest tracks recipe data, not Feishu’s link representation.
+    Check only managed L cells, never a draft or an arbitrary pasted URL.
+    """
+    expected=defaultdict(dict)
+    for p,n,values,_ in records.values():
+        cell=values.get(12)
+        if 2<=p<=15 and isinstance(cell,dict) and 'jump' in cell:
+            pt=cell['jump']
+            require(isinstance(pt,str) and PT.fullmatch(pt) and pt in state,'Invalid result PT')
+            expected[p][n]=pt
+    edits={(p,n):c for p,n,c,_ in changes if 2<=p<=15 and 12 in c}
+    candidates=defaultdict(list)
+    wanted={}
+    areas=[(p,min(rows),max(rows)) for p,rows in expected.items()]
+    for offset in range(0,len(areas),7):
+        batch=areas[offset:offset+7]
+        names=[f'{ids[p]}!L{a}:L{b}' for p,a,b in batch]
+        result=api.send('Check PT links','GET','values_batch_get?ranges='+
+                        ','.join(names)+'&valueRenderOption=Formula')
+        blocks=result.get('valueRanges')
+        require(isinstance(blocks,list) and len(blocks)==len(batch),'Missing PT link ranges')
+        for (p,a,b),name,block in zip(batch,names,blocks,strict=True):
+            rows=block.get('values')
+            require(block.get('range')==name and block.get('majorDimension','ROWS')=='ROWS'
+                    and isinstance(rows,list) and len(rows)==b-a+1,'Unexpected PT link range')
+            for n,pt in expected[p].items():
+                row=rows[n-a]
+                require(isinstance(row,list) and len(row)==1,'Incomplete PT link read')
+                current=row[0]
+                key=(p,n)
+                if native_pt(current,ids,state)==pt:
+                    candidates[pt].append(key)
+                    if key in edits:
+                        del edits[key][12]  # Split the value ranges around L. Null would clear it.
+                    continue
+                # Also repair an old URL when a native source becomes available later.
+                same=(isinstance(current,list) and len(current)==1 and isinstance(current[0],dict)
+                      and current[0].get('type')=='url' and current[0].get('text')==pt
+                      and bool(current[0].get('link')) and not current[0].get('cellPosition'))
+                if same or key in edits:
+                    wanted[key]=(pt,same)
+    copies=[]
+    missing=[]
+    for (p,n),(pt,same) in wanted.items():
+        if (p,n) in edits:
+            del edits[p,n][12]
+        if candidates[pt]:
+            source=min(candidates[pt],key=lambda a:(a[0]!=p,(a[1]-n)%2))
+            copies.append((source,(p,n),pt))
+        else:
+            library,r,_=state[pt]
+            # Preserve the existing URL fallback only for a first appearance.
+            # Do not remove a working URL or claim it is a native link.
+            target=cell_url(url,ids[library],'A'+str(r))
+            if not same:
+                edits[p,n][12]=dict(type='url',text=pt,link=target)
+            missing.append(f'{p}/L{n} {pt}')
+    return copies,missing
+
+
+def copy_jump(api,ids,state,source,dest,pt):
+    def check(location):
+        p,n=location
+        area=f'{ids[p]}!L{n}:L{n}'
+        block=api.send('Check native PT','GET','values_batch_get?ranges='+area)['valueRanges'][0]
+        require(block['range']==area and native_pt(block['values'][0][0],ids,state)==pt,
+                'Check native PT position')
+    check(source)
+    s,r=source
+    p,n=dest
+    args=dict(excel_id=api._key,sheet_id=ids[s],operation='copy',range=f'L{r}',
+              destination_sheet_id=ids[p],destination_range=f'L{n}')
+    # V2 values writes cannot create cellPosition. The official CLI copies a native range.
+    api._request(feishu_check._send,'Copy native PT','/sheet_ai/v2/spreadsheets/'+api._key+'/tools/invoke_write',
+                       {'Authorization':'Bearer '+api._auth,'Content-Type':'application/json; charset=utf-8'},
+                       json.dumps(dict(tool_name='transform_range',input=json.dumps(args))).encode(),
+                       api._direct,method='POST',writing=True)
+    check(dest)
+    api.send('Style native PT','PUT','styles_batch_update',{'data':[{
+        'ranges':[f'{ids[p]}!L{n}:L{n}'],'style':{'backColor':'#EBD5AE' if n%2 else '#DBC4A0',
+        'font':{'bold':True},'hAlign':1,'vAlign':1}}]})
+
+
+def result_styles(role,sid,n,cells,offset=0):
+    def style(j,attrs):
+        ref=column(j+offset)+str(n)
+        return {'ranges':[f'{sid}!{ref}:{ref}'],'style':attrs}
+    ss=role in (3,4)
+    master=role in MASTERS
+    if not master and not 2<=role<=15:
+        return
+    base=12 if master else 11 if ss else 9
+    colors={'水':'#B4CEE6','油':'#EAC47F','酒':'#D8ACAD','未知':'#F1B077'}
+    value=cells.get(base)
+    if isinstance(value,str) and value in colors:
+        yield style(base,dict(backColor=colors[value],font={'bold':True},hAlign=1,vAlign=1))
+    first,last=(27,130) if master else (13,75) if ss else (14,76)
+    refs=[f'{sid}!{column(j+offset)}{n}:{column(j+offset)}{n}' for j,v in cells.items()
+          if first<=j<=last and type(v) in (int,float) and v>0]
+    if refs:
+        fmt=dict(font={'bold':True,'fontSize':'10pt/1.5'},hAlign=1,vAlign=1)
+        if ss:
+            fmt['formatter']='#,##0'
+        for start in range(0,len(refs),40):
+            yield {'ranges':refs[start:start+40],'style':fmt}
 
 
 def write_changes(api,ids,changes,grid):
@@ -196,8 +332,18 @@ def write_changes(api,ids,changes,grid):
     styles=[]
     new_rows=defaultdict(int)
     for role,n,cells,flags in changes:
+        if not cells and not flags:
+            continue
         sid=ids[role]
-        require(max(cells)<=grid[sid]['column_count'],'Mirror needs additional columns')
+        offset=int(len(flags)==4)
+        if flags:
+            require(grid[sid]['column_count']==131+offset,'Mismatch in mirror comparison columns')
+        require(not any(isinstance(v,dict) and 'jump' in v for v in cells.values()),'Unresolved PT')
+        if flags or role not in MASTERS:
+            styles.extend(result_styles(role,sid,n,cells,offset))
+        if offset:
+            cells={j+int(j>=6):v for j,v in cells.items()}
+        require(max(cells,default=0)<=grid[sid]['column_count'],'Mirror needs additional columns')
         if n>grid[sid]['row_count']:
             require(role in MASTERS,'Unexpected result expansion')
             new_rows[sid]=max(new_rows[sid],n-grid[sid]['row_count'])
@@ -208,7 +354,15 @@ def write_changes(api,ids,changes,grid):
             for j,c in enumerate(flags,3):
                 a=f'{column(j)}{n}'
                 styles.append({'ranges':[f'{sid}!{a}:{a}'],'style':{'backColor':c}})
-            styles.append({'ranges':[f'{sid}!N{n}:N{n}'],'style':{'formatter':'yyyy-MM-dd'}})
+            if cells:
+                d=column(14+offset)
+                styles.append({'ranges':[f'{sid}!{d}{n}:{d}{n}'],'style':{'formatter':'yyyy-MM-dd'}})
+                for j in range(16+offset,19+offset):
+                    # The style endpoint rejects custom five-decimal formats (90204).
+                    fmt={'hAlign':1,'vAlign':1,'font':{'bold':True}}
+                    if j!=17+offset:
+                        fmt['formatter']='#,##0.00'
+                    styles.append({'ranges':[f'{sid}!{column(j)}{n}:{column(j)}{n}'],'style':fmt})
     for sid,length in new_rows.items():
         api.send('Extend library','POST','dimension_range',
                  {'dimension':{'sheetId':sid,'majorDimension':'ROWS','length':length}})
@@ -253,13 +407,20 @@ def refresh(api,google,source,apply):
                     all(want.get(r)==k or (allow_new and state.get(k,[])[:2]==[role,r]) for r,k in actual.items()),
                     'Check destination PT order')
     check_ids(prior,True)
+    copies,missing=prepare_jumps(api,ids,changes,state,records,config['url'].split('?')[0])
+    require(len(copies)<=100,'Review unusually large link repair')
+    for item in missing:
+        print('No native PT source:',item)
     if apply:
-        if changes:
+        if changes or copies:
             write_changes(api,ids,changes,grid)
+            for source_cell,destination,pt in copies:
+                copy_jump(api,ids,state,source_cell,destination,pt)
             grid.update({p['sheet_id']:p['grid_properties'] for p in api.sheets()})
             check_ids(state,False)
         if changes or not raw:
             chunks=pack(state)
             google.commit([update(i+5,17,[v]) for i,v in enumerate(chunks+['']*max(0,len(raw)-len(chunks)))])
             require(unpack([r[17] for r in google.read() if r[17]])==state,'Check baseline')
-    return dict(PT=sum(1 for k in records if PT.fullmatch(k)),changedRows=len(changes))
+    return dict(PT=sum(1 for k in records if PT.fullmatch(k)),changedRows=len(changes),
+                nativeLinksPlanned=len(copies),nativeLinksNeeded=len(missing))

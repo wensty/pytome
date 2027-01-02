@@ -48,7 +48,7 @@ function prepare(snapshot,schema) {
     'Magic Earth Death Earth Water Water Death Air Life Fire Water Earth Explosion Fire Magic Life '+
     'Explosion Explosion Air Fire Magic Water Air Air Magic Magic Death').split(' ');
   const settings={order,salts,sheetId:snapshot.book,meta:{},elements,review:!!snapshot.review,
-    namedChallenges:!!snapshot.namedChallenges,frontChallenges:!!snapshot.frontChallenges,
+    precision:!!snapshot.precision,namedChallenges:!!snapshot.namedChallenges,frontChallenges:!!snapshot.frontChallenges,
     indexed:!!(snapshot.sourceIndex||snapshot.directSources),directSources:!!snapshot.directSources};
   if(snapshot.headers?.some(row=>!same(row,[...schema.herbs,...salts,...schema.effects]))||
      home.some((row,i)=>row[1]?.formattedValue && row[1].formattedValue!==salts[i]))
@@ -90,16 +90,16 @@ function plan(snapshot,{audit=false,regroup=false,schema=python(),compute=python
   for (const [i,n] of summary.byLibrary.entries()) if(n) {
     const tab=families[i], size=archive.entries.filter(r=>r[1]===tab).length+n;
     requests.push({updateCells:{range:{sheetId:sheetId(tab),startRowIndex:0,endRowIndex:1,
-      startColumnIndex:snapshot.review?11:8,endColumnIndex:snapshot.review?12:9},fields:'userEnteredValue',
+      startColumnIndex:snapshot.precision?12:snapshot.review?11:8,endColumnIndex:snapshot.precision?13:snapshot.review?12:9},fields:'userEnteredValue',
       rows:[{values:[{userEnteredValue:{stringValue:size.toLocaleString('en-US')+(size===1?' recipe':' recipes')}}]}]}});
   }
   const entries=archive.entries.concat(added);
   if(snapshot.review&&added.length){
     const {comparisonRequests}=require('./tome_comparison.cjs');
-    requests.push(...comparisonRequests(archive.entries,added,update.expectedSlots,schema.herbs));
+    requests.push(...comparisonRequests(archive.entries,added,update.expectedSlots,schema.herbs,snapshot.precision));
   }
   const tabs=new Set(regroup?['Single','Legendary']:added.map(e=>e[1]));
-  const layout=organize(entries,schema.effects,snapshot.order,tabs,snapshot.review?130:snapshot.frontChallenges?127:snapshot.sourceIndex?119:124);
+  const layout=organize(entries,schema.effects,snapshot.order,tabs,snapshot.precision?131:snapshot.review?130:snapshot.frontChallenges?127:snapshot.sourceIndex?119:124);
   const relocated=entries.map(e=>{
     const target=layout.positions.get(e[0]);
     if(!target)return e;

@@ -5,6 +5,21 @@ const {isDeepStrictEqual:same}=require('node:util');
 const {sheetId,anchor,lowlanderRuns}=require('./tome_master.cjs');
 const baseId=722406320;
 const bases=['Water','Oil','Wine','Unknown'];
+const baseColors=['B4CEE6','EAC47F','D8ACAD','F1B077'];
+function resultFormat(p,c,v){
+  if(p<2||p>15)return;
+  const ss=p===3||p===4;
+  if(c===(ss?11:9)&&bases.includes(v)){
+    const hex=baseColors[bases.indexOf(v)];
+    return {backgroundColor:Object.fromEntries(['red','green','blue'].map((k,i)=>
+      [k,parseInt(hex.slice(i*2,i*2+2),16)/255]))};
+  }
+  if(typeof v==='number'&&v>0&&(ss?c>=13:c>=14&&c<=76)){
+    const fmt={horizontalAlignment:'CENTER',verticalAlignment:'MIDDLE',textFormat:{bold:true,fontSize:10}};
+    if(ss)fmt.numberFormat={type:'NUMBER',pattern:'#,##0'};
+    return fmt;
+  }
+}
 const salts=['Void Salt','Moon Salt','Sun Salt','Life Salt',"Philosopher's Salt"];
 const roman=['','I','II','III'];
 const keyNames=['NormalIng','NormalCost','DullIng','DullCost','HighlanderIng','HighlanderCost'];
@@ -187,6 +202,11 @@ function resultChanges(snapshot,schema,entries,routes,before,after) {
       fields.push('textFormatRuns');if(next?.runs)cell.textFormatRuns=next.runs;
     }
     if(!fields.length)continue;
+    const fmt=resultFormat(p,c,next?.v);
+    if(fmt){
+      cell.userEnteredFormat=fmt;
+      for(const k of Object.keys(fmt))fields.push('userEnteredFormat.'+k);
+    }
     const addedCol=p===3&&c>=13&&expansions.includes(ssIds[c-13]);
     const oldCol=p===3&&c>=13?13+ss.indexOf(names[ssIds[c-13]]):c;
     checks.push({p,r,c,oldCol,addedCol,old,next,fields});
@@ -195,4 +215,4 @@ function resultChanges(snapshot,schema,entries,routes,before,after) {
   }
   return {counts,requests,checks,expansions};
 }
-module.exports={resultChanges,letters,baseId,keyNames};
+module.exports={resultChanges,letters,baseId,keyNames,resultFormat};

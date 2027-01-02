@@ -27,14 +27,15 @@ function binary(data){
       steps.push({type:'add-ingredient',ingredientId});
     }else if(tag===0x0101){
       steps.push({type:'add-rotation-salt',salt:['sun','moon'][uint(1)],grains:uint(2)});
-    }else if([0x0302,0x0401,0x0501].includes(tag))distance();
+    }else if(tag===0x0501)steps.push({type:'stir-cauldron',distance:distance()});
+    else if([0x0302,0x0401].includes(tag))steps.push({type:tag===0x0302?'heat-vortex':'pour-solvent',distance:distance()});
     else if(tag===0x0600){distance();distance();}
     else return;
   }
   if(p===data.length)return steps;
 }
 
-function compare(url,herbs,inputs,salts){
+function decode(url){
   try{
     if(!url||url.length>48000||!isPlotter(url))return;
     const params=new URL(url).searchParams.getAll('data');
@@ -46,6 +47,35 @@ function compare(url,herbs,inputs,salts){
     const route=raw[0]===2?binary(buffer):JSON.parse(buffer.toString('utf8'));
     const steps=raw[0]===1?route?.plotItems:route;
     if(!Array.isArray(steps)||!steps.length||steps.length>10000)return;
+    return steps;
+  }catch{return undefined;}
+}
+
+// Count instructions, not effects gained or the number of excess digits.
+// Rounding the decoded number avoids 1.001 * 1000 floating point noise.
+function preciseStirs(url){
+  const steps=decode(url);
+  if(!steps)return;
+  let count=0;
+  for(const step of steps){
+    if(!step||!['add-ingredient','void-salt','add-rotation-salt','set-position',
+      'set-rotation','pour-solvent','stir-cauldron','heat-vortex'].includes(step.type))return;
+    if(step.type!=='stir-cauldron')continue;
+    const d=step.distance;
+    if(!Number.isFinite(d))return;
+    if(Number(d.toFixed(3))!==d)count++;
+  }
+  return count;
+}
+
+function difficult(url,tiers){
+  return preciseStirs(url)>tiers.filter(([,level])=>level>=2).length;
+}
+
+function compare(url,herbs,inputs,salts){
+  try{
+    const steps=decode(url);
+    if(!steps)return;
     const names=herbs.map(clean),items=herbs.map(()=>0),grains=[0,0,0];
     for(const step of steps){
       if(step.type==='add-ingredient'){
@@ -67,9 +97,9 @@ function compare(url,herbs,inputs,salts){
 }
 
 // Row positions here are the append positions, before native row moves.
-function comparisonRequests(entries,added,slots,herbs){
+function comparisonRequests(entries,added,slots,herbs,precision=false){
   const rgb=(r,g,b)=>({red:r/255,green:g/255,blue:b/255});
-  const blank=rgb(245,228,196),colors=[rgb(183,155,212),rgb(148,185,121),rgb(126,181,213)];
+  const blank=rgb(245,228,196),colors=[rgb(183,155,212),rgb(148,185,121),rgb(126,181,213),rgb(235,143,65)];
   const counts=new Map(),affected=new Set(added.map(physicalKey));
   for(const e of entries.concat(added)){
     const key=physicalKey(e);
@@ -82,8 +112,10 @@ function comparisonRequests(entries,added,slots,herbs){
   for(const e of added){
     const plots=(slots.get(e[0])||[]).filter(u=>u&&isPlotter(u));
     const diff=plots.length===1&&compare(plots[0],herbs,e[7],e[8]);
-    requests.push(paint(e,[counts.get(physicalKey(e))>1,...(diff||[false,false])]));
+    const flags=[counts.get(physicalKey(e))>1,...(diff||[false,false])];
+    if(precision)flags.push(plots.length===1&&difficult(plots[0],e[6]));
+    requests.push(paint(e,flags));
   }
   return requests;
 }
-module.exports={compare,comparisonRequests};
+module.exports={compare,comparisonRequests,preciseStirs,difficult};

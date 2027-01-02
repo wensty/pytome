@@ -178,7 +178,7 @@ function masterPlan(settings,entries,results,links,tab,methods={},otherNames=new
     groups.push(...compactLayout(settings.sheetId,id));
     for(const d of data)d.values.splice(12,5);
   }
-  return {id,title,add,setup,data,format,groups,review:!!settings.review,indexed:!!settings.indexed,frontChallenges:!!settings.frontChallenges};
+  return {id,title,add,setup,data,format,groups,precision:!!settings.precision,review:!!settings.review,indexed:!!settings.indexed,frontChallenges:!!settings.frontChallenges};
 }
 
 // Only new rows receive IDs. Existing IDs and their discussion threads stay in A.
@@ -199,7 +199,7 @@ function publishRows(plan,current,{initialize=false,append=false}={}){
       write(start+j,0,[{values:[v.values[0]]}],'userEnteredValue');
     }
     const batch=(left,right)=>block.map(v=>({values:v.values.slice(left,right)}));
-    const shift=plan.review?3:0;
+    const shift=plan.precision?4:plan.review?3:0;
     const details='userEnteredValue,userEnteredFormat.backgroundColor,userEnteredFormat.textFormat,note';
     if(plan.review)write(start,1,batch(1,2),details);
     const icons=plan.review?2:1;
@@ -210,7 +210,7 @@ function publishRows(plan,current,{initialize=false,append=false}={}){
     const offset=plan.indexed?5:0;
     if(plan.frontChallenges){
       write(start,12+shift,batch(12,15),'userEnteredValue');
-      write(start,plan.review?26:23,batch(15,119),'userEnteredValue');
+      write(start,23+shift,batch(15,119),'userEnteredValue');
     }else write(start,17-offset,batch(17-offset,124-offset),'userEnteredValue');
     a=b;
   }
