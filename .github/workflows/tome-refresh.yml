@@ -85,5 +85,4 @@ jobs:
           TOME_FEISHU_APP_ID: ${{ secrets.TOME_FEISHU_APP_ID }}
           TOME_FEISHU_APP_SECRET: ${{ secrets.TOME_FEISHU_APP_SECRET }}
           TOME_FEISHU_MIRROR: ${{ secrets.TOME_FEISHU_MIRROR }}
-          TOME_FEISHU_CATALOG: ${{ secrets.TOME_FEISHU_CATALOG }}
         run: python -m tools.feishu_sync

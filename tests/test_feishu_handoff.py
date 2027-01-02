@@ -27,6 +27,25 @@ def draft(status=READY, media=''):
 
 
 class HandoffTests(unittest.TestCase):
+    def test_manual_native_jump_survives_a_later_link_check(self):
+        pt = 'PT-00001'
+        api = Mock()
+        base = 'https://example.feishu.cn/wiki/demo'
+        cell = {'type': 'url', 'text': pt, 'link': base + '?sheet=lib&range=QTY'}
+        api.send.return_value = {'valueRanges': [{'range': 'result!L5:L5', 'values': [[[cell]]]}]}
+        changes = []
+        records = {'2/5': (2, 5, {12: {'jump': pt}}, [])}
+        args = (api, {17: 'lib', 2: 'result'}, changes, {pt: [17, 5, '']}, records, base)
+        prepare_jumps(*args)
+        self.assertEqual(changes[0][2][12]['link'], base + '?sheet=lib&range=QTU')
+        cell.update(changes[0][2][12])
+        changes.clear()
+        prepare_jumps(*args)
+        self.assertEqual(changes, [])
+        cell.update(link='', cellPosition={'sheetId': 'lib', 'rangeId': 'QTU'})
+        self.assertEqual(prepare_jumps(*args), ([], []))
+        self.assertEqual(changes, [])
+
     def test_publisher_skips_matching_native_link_and_splits_ranges(self):
         # A sort on Google did not move the pinned Feishu library row.
         pt='PT-00001'

@@ -50,7 +50,7 @@ def icon(ref):
     return formula(f"'图标对照'!$B${n-1}")
 
 
-def read_book(source, layout=None):
+def read_book(source):
     parts=x.load(source)
     paths=addresses(parts)
     strings=list(x.read(parts,'xl/sharedStrings.xml'))
@@ -63,8 +63,6 @@ def read_book(source, layout=None):
     for role in ROLES:
         p=paths[role]
         sheet=x.read(parts,p)
-        if layout is not None:
-            layout.collect(role,sheet,strings,parts,p)
         rel={r.get('Id'):r.get('Target','') for r in x.read(parts,x.relpath(p))} if x.relpath(p) in parts else {}
         links={h.get('ref'):rel.get(h.get(x.R+'id'),'') for h in sheet.iter(x.M+'hyperlink') if not h.get('location')}
         locale_index=list(x.ZH_TITLES).index(x.MIRROR_TITLES[role])
@@ -395,10 +393,7 @@ def refresh(api,google,source,apply):
     prior=unpack(raw) if raw else {}
     from os import environ
     config=json.loads(environ['TOME_FEISHU_MIRROR'])
-    from . import feishu_catalog as catalog
-    catalog_config=environ.get('TOME_FEISHU_CATALOG')
-    layout=catalog.Layout() if catalog_config else None
-    records=read_book(source,layout)
+    records=read_book(source)
     state=manifest(records,prior)
     if not prior:
         require(sha256(encode(state).encode()).hexdigest()==config['baseline'],'Unverified initial state')
@@ -419,15 +414,9 @@ def refresh(api,google,source,apply):
     copies,missing=prepare_jumps(api,ids,changes,state,records,config['url'].split('?')[0])
     require(len(changes)<=400,'Review unusually large link repair')
     require(len(copies)<=100,'Review unusually large link repair')
-    base=None
-    if layout is not None:
-        desired=catalog.projection(records,state,NAMES,layout)
-        base=catalog.Catalogue(catalog.BaseClient(api,json.loads(catalog_config)),desired)
     for item in missing:
         print('No native PT source:',item)
     if apply:
-        if base is not None:
-            base.apply()
         if changes or copies:
             write_changes(api,ids,changes,grid)
             for source_cell,destination,pt in copies:
@@ -442,5 +431,4 @@ def refresh(api,google,source,apply):
             google.commit([update(i+5,17,[v]) for i,v in enumerate(chunks+['']*max(0,len(raw)-len(chunks)))])
             require(unpack([r[17] for r in google.read() if r[17]])==state,'Check baseline')
     return dict(PT=sum(1 for k in records if PT.fullmatch(k)),changedRows=len(changes),
-                nativeLinksPlanned=len(copies),nativeLinksNeeded=len(missing),
-                **(base.stats() if base is not None else {}))
+                nativeLinksPlanned=len(copies),nativeLinksNeeded=len(missing))
