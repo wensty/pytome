@@ -7,6 +7,7 @@ const {retireSubmission} = require('../tools/tome_queue.cjs');
 const {maintainQueue}=require('../tools/tome_retention.cjs');
 const {tomeClock_}=require('../tools/tome_clock.cjs');
 const {execute}=require('../tools/tome_refresh.cjs');
+const {acceptedUpdate}=require('../tools/tome_submissions.cjs');
 const {tomeNameFormula_,tomeNameHint_}=require('../tools/tome_names.cjs');
 const id = 'pilot-test-workbook-0000000001';
 const source = buildPilot(id);
@@ -131,7 +132,80 @@ test('installer is idempotent and opens all drafts, independent of their IDs',()
   assert.equal(batches.length,1);
 });
 
-test('only a previously frozen pair receives an approval receipt, and reopening clears it',()=>{
+test('Pending to Accepted locks the matching pair and issues a usable receipt in one batch',()=>{
+  const {sub,fx,set,edit,context:c,model,batches,book}=fixture();
+  set(fx,3,1,tomeNameHint_());
+  set(sub,6,2,'Pending');
+  set(sub,6,5,'Water');
+  set(sub,6,21,cell('1'));
+  set(fx,204,2,'Healing III');
+  set(fx,205,9,{formattedValue:'3'});
+  c.installTomePilot();
+  assert.equal(model().fx.intersects(205,2,2),true);
+  set(sub,6,2,'Accepted');
+  c.tomePilotEdit({...edit(2,'Accepted',6),oldValue:'Pending'});
+  assert.equal(batches.length,2);
+  assert.equal(batches[1].filter(r=>r.updateProtectedRange).length,2);
+  const m=model();
+  assert.equal(m.sub.cell(6,1).note,'PyTome · SUB-001 · Accepted after locking both tabs.');
+  assert.equal(m.tickets[0].locked,true);
+  assert.equal(m.fx.intersects(203,2,2),true);
+  c.syncTomePilot();
+  assert.equal(batches.length,2);
+
+  // Feed the actual receipt and protections into the filing code at their physical offsets.
+  const effects=['Healing',...Array.from({length:40},(_,i)=>'Effect '+i)];
+  const rows=tab=>tab.data[0].rowData.slice(5).map(r=>r.values);
+  const price=n=>({userEnteredValue:{numberValue:n}});
+  const out=acceptedUpdate({
+    submissions:rows(sub),custom:rows(fx),pilotSheets:book.sheets,
+    settings:{order:effects,elements:effects.map(()=>'Air'),salts:Array(5).fill('Salt'),sheetId:id,meta:{}},
+    results:{effects,herbs:names.slice(0,58)},entries:[],ledger:{},
+    masters:{Single:{ids:Array(4),rowCount:5,lastUsedRow:4}},
+    home:Array.from({length:5},()=>[,,price(.08),,price(.00122)]),ingredientPrices:Array(58).fill(10)
+  });
+  assert.deepEqual(out.receipts.map(r=>r.ticket),['SUB-001']);
+  set(sub,6,2,'Needs edits');
+  c.tomePilotEdit({...edit(2,'Needs edits',6),oldValue:'Accepted'});
+  assert.equal(model().sub.cell(6,1).note,'');
+  assert.equal(model().fx.intersects(205,2,2),true);
+});
+
+test('only a populated recycled Pending formula qualifies for direct approval',()=>{
+  const {sub,set,edit,context:c,model}=fixture();
+  c.installTomePilot();
+  for(const [row,recipe] of [[6,'Add effects'],[7,'Healing III']]) {
+    const oldValue=model().sub.cell(row,2).userEnteredValue.formulaValue;
+    set(sub,row,3,recipe);
+    set(sub,row,2,'Accepted');
+    c.tomePilotEdit({...edit(2,'Accepted',row),oldValue});
+  }
+  assert.match(model().sub.cell(6,1).note,/Select Reviewing/);
+  assert.match(model().sub.cell(7,1).note,/Accepted after locking/);
+});
+
+test('direct approval is confined to the live edited ticket and cannot be replayed by a sync',()=>{
+  const {sub,set,edit,context:c,model}=fixture();
+  c.installTomePilot();
+  set(sub,6,2,'Accepted');
+  set(sub,7,2,'Accepted');
+  set(sub,8,2,'Pending');
+  set(sub,9,2,{userEnteredValue:{formulaValue:'="Accepted"'},formattedValue:'Accepted'});
+  const accept=(row,oldValue='Pending')=>c.tomePilotEdit({...edit(2,'Accepted',row),oldValue});
+  accept(6);
+  accept(7,'Needs edits');
+  accept(8);
+  accept(9);
+  c.syncTomePilot();
+  const m=model();
+  assert.match(m.sub.cell(6,1).note,/Accepted after locking/);
+  assert.match(m.sub.cell(7,1).note,/Select Reviewing/);
+  assert.equal(m.tickets[2].open,true);
+  assert.equal(m.sub.cell(8,1).note,undefined);
+  assert.doesNotMatch(m.sub.cell(9,1).note,/Accepted after locking/);
+});
+
+test('without a Pending edit event, acceptance still needs a previously frozen pair',()=>{
   const {sub,set,edit,context:c,model,batches}=fixture();
   c.installTomePilot();
   function status(next) {

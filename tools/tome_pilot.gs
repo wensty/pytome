@@ -2,20 +2,21 @@
 // Paste the generated build/TomePilot.gs, then run installTomePilot once.
 const TOME_COPY = '__PRIVATE_COPY_ID__';
 
-function pilotRead_(row,effectRow) {
+function pilotRead_(row,effectRow,reviewRow) {
   const ranges = ["'"+TOME_SUB_NAME+"'!A5:CE5", "'"+TOME_SUB_NAME+"'!A6:B105",
     "'"+TOME_FX_NAME+"'!A3", "'"+TOME_FX_NAME+"'!A5:AW5", "'"+TOME_FX_NAME+"'!A6:B205"];
   if (row) ranges.push("'"+TOME_SUB_NAME+"'!U3:CE3", "'"+TOME_SUB_NAME+"'!D"+row+':CE'+row);
   if (effectRow) ranges.push("'"+TOME_FX_NAME+"'!C"+effectRow+':AW'+effectRow);
+  if (reviewRow) ranges.push("'"+TOME_SUB_NAME+"'!C"+reviewRow);
   return Sheets.Spreadsheets.get(TOME_COPY, {
     ranges, fields:'spreadsheetId,sheets(properties(sheetId,title),protectedRanges,'+
       'data(startRow,startColumn,rowData(values(formattedValue,userEnteredValue,effectiveValue,hyperlink,note))))'
   });
 }
 
-// Keep a receipt in protected column A. A direct jump from an open ticket to
-// Accepted locks it but cannot issue the receipt required for publication.
-function pilotReview_(model) {
+// Only the edited Pending ticket can receive its receipt in the same batch
+// as the two locks. A general sync must not approve other open tickets.
+function pilotReview_(model,directRow) {
   const {sub,tickets} = model, requests = pilotAccess_(model);
   for (const t of tickets) {
     const prior = sub.cell(t.r,1).note || '', prefix = 'PyTome · '+t.id+' · ';
@@ -25,7 +26,8 @@ function pilotReview_(model) {
     let note = '';
     if (t.status === 'Reviewing') note = reviewed;
     else if (t.status === 'Accepted') {
-      note = t.locked && [reviewed,accepted].includes(prior) ? accepted :
+      const approved = t.r===directRow || (t.locked && [reviewed,accepted].includes(prior));
+      note = approved ? accepted :
         prefix+'Locked. Select Reviewing, inspect both tabs, then select Accepted.';
     } else if (!t.open) note = prefix+'Locked on both tabs.';
     if (note !== prior) requests.push(pilotCell_(t.r,1,'note',note));
@@ -176,9 +178,17 @@ function pilotMutex_(fn) {
 }
 
 function syncTomePilot() {
+  return pilotSyncReviews_();
+}
+
+function pilotSyncReviews_(row,oldValue) {
   return pilotMutex_(()=>{
-    const plan = pilotReview_(pilotModel_(pilotRead_()));
-    pilotApply_(plan);
+    // Recycled tickets use a formula which also represents an empty draft.
+    const formula = row && oldValue==='=IF(C'+row+'="Add effects","","Pending")';
+    const model = pilotModel_(pilotRead_(null,null,formula ? row : null));
+    const recipe = formula && model.sub.display(row,3);
+    const pending = oldValue==='Pending' || (recipe && recipe!=='Add effects');
+    pilotApply_(pilotReview_(model,pending ? row : undefined));
     const after = pilotModel_(pilotRead_());
     if (pilotReview_(after).length) throw Error('Review state changed. Run syncTomePilot again.');
     const open = after.tickets.filter(t=>t.open).length;
@@ -200,7 +210,7 @@ function tomePilotEdit(e) {
     if (!rename && (row<6 || row>204 || row%2 || !(col===2 || (col>=9&&col<=49)) || !e.value)) return;
   } else {
     if (tab!==TOME_SUB || row<6 || row>105) return;
-    if (col===2) return syncTomePilot();
+    if (col===2) return e.value==='Accepted' ? pilotSyncReviews_(row,e.oldValue) : syncTomePilot();
     if (![4,5,12].includes(col) && !(col>=21 && col<=83)) return;
     if (col===12 && (e.oldValue || typeof e.value!=='string' ||
         !/^https?:\/\/(?:beta\.)?potionous\.app\/plotter\/?\?/i.test(e.value))) return;
